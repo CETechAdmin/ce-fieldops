@@ -2,7 +2,23 @@ const db=supabase.createClient('https://bpkylkepfedooozlmhmn.supabase.co','sb_pu
 const $=id=>document.getElementById(id), el=(tag,text,p)=>{const x=document.createElement(tag);if(text!=null)x.textContent=text;if(p)p.append(x);return x};
 let user,profile; const admin=()=>profile?.role==='admin';
 function msg(t){$('message').textContent=t; $('message').className=t?'notice':''}function fail(e){msg(e.message||String(e))}async function q(p){const r=await p;if(r.error)throw r.error;return r.data}function button(p,t,f){const b=el('button',t,p);b.onclick=async()=>{b.disabled=true;msg('');try{await f()}catch(e){fail(e)}finally{b.disabled=false}};return b}function panel(){ $('view').replaceChildren();return el('section',null,$('view'))}function field(p,t,type='text',v=''){const l=el('label',t,p),x=el(type==='textarea'?'textarea':'input',null,l);if(type!=='textarea')x.type=type;x.value=v??'';return x}function select(p,t,values){const x=el('select',null,el('label',t,p));for(const v of values)el('option',v,x).value=v;return x}function heading(p,t){el('h3',t,p)}
-async function start(){ $('nav').hidden=true; $('nav').replaceChildren();profile=null;user=null;const session=await q(db.auth.getSession());if(!session.session){login();return}user=session.session.user;profile=await q(db.from('employees').select('*').eq('id',user.id).single());if(!profile.active||!['admin','technician'].includes(profile.role)){await q(db.auth.signOut());login();throw Error('Account not active or authorized')}const n=$('nav');n.hidden=false;el('p',profile.full_name+' • '+profile.role,n);button(n,'Jobs',home);if(admin()){button(n,'+ New job',()=>editor());button(n,'Crew',crew)}button(n,'Sign out',async()=>{await q(db.auth.signOut());await start()});await home()}
+async function start(){ $('nav').hidden=true; $('nav').replaceChildren();profile=null;user=null;const session=await q(db.auth.getSession());if(!session.session){login();return}user=session.session.user;profile=await q(db.from('employees').select('*').eq('id',user.id).single());if(!profile.active||!['admin','technician'].includes(profile.role)){await q(db.auth.signOut());login();throw Error('Account not active or authorized')}if(profile.must_change_password){passwordScreen(true);return}const n=$('nav');n.hidden=false;el('p',profile.full_name+' • '+profile.role,n);button(n,'Jobs',home);if(admin()){button(n,'+ New job',()=>editor());button(n,'Crew',crew)}button(n,'Change password',()=>passwordScreen(false));button(n,'Sign out',async()=>{await q(db.auth.signOut());await start()});await home()}
+function passwordScreen(required){
+ const p=panel();heading(p,required?'Password change required':'Change password');
+ el('p',required?'Set a new password before accessing company jobs.':'Choose a new password for your account.',p);
+ const pw=field(p,'New password','password'),confirm=field(p,'Confirm new password','password');
+ pw.autocomplete=confirm.autocomplete='new-password';pw.minLength=confirm.minLength=12;
+ button(p,'Save new password',async()=>{
+  if(pw.value.length<12)throw Error('Use at least 12 characters.');
+  if(pw.value!==confirm.value)throw Error('Passwords do not match.');
+  await q(db.auth.updateUser({password:pw.value}));pw.value=confirm.value='';
+  await start();
+  if(profile?.must_change_password)throw Error('Password updated but access is still restricted. Contact your administrator.');
+  msg('Password changed successfully.');
+ });
+ if(!required)button(p,'Cancel',home);
+ else button(p,'Sign out',async()=>{await q(db.auth.signOut());await start()});
+}
 function login(){const p=panel();heading(p,'Employee sign in');const email=field(p,'Email','email'),pw=field(p,'Password','password');button(p,'Sign in',async()=>{await q(db.auth.signInWithPassword({email:email.value.trim(),password:pw.value}));await start()})}
 async function home(){const jobs=await q(db.from('jobs').select('*').order('created_at',{ascending:false}));const p=panel();heading(p,admin()?'Operations dashboard':'My assigned jobs');el('p',jobs.length+' jobs',p);for(const j of jobs){const a=el('article',null,p);heading(a,j.job_number+' — '+j.job_name);el('p',j.address,a);el('small',j.status+' • '+j.progress+'%',a);const pr=el('progress',null,a);pr.max=100;pr.value=j.progress;button(a,'Open job',()=>detail(j.id))}}
 async function crew(){const rows=await q(db.from('employees').select('*').order('full_name'));const p=panel();heading(p,'Crew directory');el('p','Create employee authentication accounts and matching profiles in Supabase before assigning jobs.',p);for(const r of rows)el('p',r.full_name+' — '+r.email+' — '+r.role+(r.active?'':' (inactive)'),p)}
