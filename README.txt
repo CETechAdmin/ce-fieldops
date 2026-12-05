@@ -1,3 +1,5 @@
 C&E FieldOps v2 pilot. Upload extracted files to repository root. Requires internet. No offline customer-data cache. Verify Supabase URL and database constraints (status/category/document_type values), RPCs, RLS, storage policies and two test accounts before real jobs. PDF attachment supported; automatic extraction not implemented. Employee provisioning is via Supabase admin dashboard. GitHub Pages is a static host; confirm its usage terms for internal business application or choose another static host. Never upload secret keys or real job files to public GitHub.
 
 V3: password change via Supabase Auth, required flag gate, 12-character client minimum. Deploy ZIP root to existing Cloudflare Pages project. Test with technician before production. Email recovery and employee provisioning not added.
+
+V4: Admin document replacement/deletion and photo deletion. Confirmations required. Uses existing RLS and Storage API. Replacement uploads new file before changing metadata; cleanup failures are reported. Test with disposable attachments and both roles before production use.
