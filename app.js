@@ -23,7 +23,12 @@ function login(){const p=panel();heading(p,'Employee sign in');const email=field
 async function home(){const jobs=await q(db.from('jobs').select('*').order('created_at',{ascending:false}));const p=panel();heading(p,admin()?'Operations dashboard':'My assigned jobs');el('p',jobs.length+' jobs',p);for(const j of jobs){const a=el('article',null,p);heading(a,j.job_number+' — '+j.job_name);el('p',j.address,a);el('small',j.status+' • '+j.progress+'%',a);const pr=el('progress',null,a);pr.max=100;pr.value=j.progress;button(a,'Open job',()=>detail(j.id))}}
 async function employeeAction(body){
  requireAdmin();
- const {data,error}=await db.functions.invoke('manage-employees',{body});
+const {data:{session},error:sessionError}=await db.auth.getSession();
+if(sessionError || !session?.access_token) throw Error('Please sign in again');
+const {data,error}=await db.functions.invoke('manage-employees',{
+  body,
+  headers:{Authorization:'Bearer '+session.access_token}
+});
  if(error){let detail;try{detail=await error.context?.json()}catch{}throw Error(detail?.error||error.message||'Employee management request failed');}
  if(!data?.success)throw Error(data?.error||'Employee management request failed');
  return data;
