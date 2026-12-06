@@ -3,3 +3,5 @@ C&E FieldOps v2 pilot. Upload extracted files to repository root. Requires inter
 V3: password change via Supabase Auth, required flag gate, 12-character client minimum. Deploy ZIP root to existing Cloudflare Pages project. Test with technician before production. Email recovery and employee provisioning not added.
 
 V4: Admin document replacement/deletion and photo deletion. Confirmations required. Uses existing RLS and Storage API. Replacement uploads new file before changing metadata; cleanup failures are reported. Test with disposable attachments and both roles before production use.
+
+V5: Crew directory uses manage-employees Edge Function list/create actions. Admin-only UI; backend must independently authenticate and authorize callers. Requires deployed function. Test administrator list/create, technician and unauthenticated rejection, first-login password change, and existing V4 features. Deactivation and reset are not implemented.

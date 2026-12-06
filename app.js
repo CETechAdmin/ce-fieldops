@@ -21,7 +21,34 @@ function passwordScreen(required){
 }
 function login(){const p=panel();heading(p,'Employee sign in');const email=field(p,'Email','email'),pw=field(p,'Password','password');button(p,'Sign in',async()=>{await q(db.auth.signInWithPassword({email:email.value.trim(),password:pw.value}));await start()})}
 async function home(){const jobs=await q(db.from('jobs').select('*').order('created_at',{ascending:false}));const p=panel();heading(p,admin()?'Operations dashboard':'My assigned jobs');el('p',jobs.length+' jobs',p);for(const j of jobs){const a=el('article',null,p);heading(a,j.job_number+' — '+j.job_name);el('p',j.address,a);el('small',j.status+' • '+j.progress+'%',a);const pr=el('progress',null,a);pr.max=100;pr.value=j.progress;button(a,'Open job',()=>detail(j.id))}}
-async function crew(){const rows=await q(db.from('employees').select('*').order('full_name'));const p=panel();heading(p,'Crew directory');el('p','Create employee authentication accounts and matching profiles in Supabase before assigning jobs.',p);for(const r of rows)el('p',r.full_name+' — '+r.email+' — '+r.role+(r.active?'':' (inactive)'),p)}
+async function employeeAction(body){
+ requireAdmin();
+ const {data,error}=await db.functions.invoke('manage-employees',{body});
+ if(error){let detail;try{detail=await error.context?.json()}catch{}throw Error(detail?.error||error.message||'Employee management request failed');}
+ if(!data?.success)throw Error(data?.error||'Employee management request failed');
+ return data;
+}
+async function crew(){
+ requireAdmin();const result=await employeeAction({action:'list'});const p=panel();heading(p,'Crew directory');
+ button(p,'+ Add employee',employeeEditor);
+ for(const r of result.employees){const a=el('article',null,p);heading(a,r.full_name);el('p',r.email+' — '+r.role,a);el('small',(r.active?'Active':'Inactive')+(r.must_change_password?' • Password change required':''),a);}
+}
+function employeeEditor(){
+ requireAdmin();const p=panel();heading(p,'Add employee');
+ const name=field(p,'Full name'),email=field(p,'Email','email'),role=select(p,'Role',['technician','admin']),pw=field(p,'Temporary password','password'),confirm=field(p,'Confirm temporary password','password');
+ name.maxLength=150;email.maxLength=254;pw.autocomplete=confirm.autocomplete='new-password';pw.minLength=confirm.minLength=12;pw.maxLength=confirm.maxLength=72;
+ el('p','Use a unique temporary password and provide it privately to the employee. They must change it on first sign-in. Verify the email address before creating the account.',p);
+ button(p,'Create employee',async()=>{
+  if(!name.value.trim()||!email.value.trim()||!email.checkValidity())throw Error('Enter a valid name and email.');
+  if(pw.value.length<12||new TextEncoder().encode(pw.value).length>72)throw Error('Use at least 12 characters and no more than 72 UTF-8 bytes.');
+  if(pw.value!==confirm.value)throw Error('Passwords do not match.');
+  if(!window.confirm('Create '+role.value+' account for '+email.value.trim()+'?'))return;
+  await employeeAction({action:'create',full_name:name.value.trim(),email:email.value.trim(),role:role.value,password:pw.value});
+  pw.value=confirm.value='';
+  try{await crew();msg('Employee created successfully.')}catch(e){panel();msg('Employee created successfully, but the directory could not refresh. Open Crew to check the account.');}
+ });
+ button(p,'Cancel',crew);
+}
 async function editor(j){if(!admin())return;const crew=await q(db.from('employees').select('*').eq('active',true).eq('role','technician'));const assigned=j?await q(db.from('job_assignments').select('employee_id').eq('job_id',j.id)):[];const p=panel();heading(p,j?'Edit job':'Create job');const num=field(p,'Job number','text',j?.job_number),name=field(p,'Job name','text',j?.job_name),customer=field(p,'Customer','text',j?.customer),address=field(p,'Address','text',j?.address),scope=field(p,'Scope of work','textarea',j?.scope_of_work),due=field(p,'Due date','date',j?.due_date);heading(p,'Assign technicians');const checks=crew.map(c=>{const l=el('label',null,p),x=el('input',null,l);x.type='checkbox';x.style.width='auto';x.checked=assigned.some(a=>a.employee_id===c.id);l.append(document.createTextNode(c.full_name));return [c.id,x]});const files=field(p,'Attach work orders or maps','file');files.multiple=true;button(p,'Save job',async()=>{if(!num.value.trim()||!name.value.trim())throw Error('Job number and name required');const data={job_number:num.value.trim(),job_name:name.value.trim(),customer:customer.value,address:address.value,scope_of_work:scope.value,due_date:due.value||null};const saved=await q(j?db.from('jobs').update(data).eq('id',j.id).select().single():db.from('jobs').insert(data).select().single());j=saved;for(const [id,x] of checks){const was=assigned.some(a=>a.employee_id===id);if(x.checked&&!was){await q(db.from('job_assignments').upsert({job_id:j.id,employee_id:id}));assigned.push({employee_id:id})}if(!x.checked&&was){await q(db.from('job_assignments').delete().eq('job_id',j.id).eq('employee_id',id));assigned.splice(assigned.findIndex(a=>a.employee_id===id),1)}}for(const f of files.files)await upload(j.id,f,false);await detail(j.id)})}
 async function upload(id,f,photo,category,notes){const bucket=photo?'job-photos':'job-documents',path=id+'/'+crypto.randomUUID()+'-'+f.name.replace(/[^a-zA-Z0-9._-]/g,'_');await q(db.storage.from(bucket).upload(path,f));try{await q(db.from(photo?'job_photos':'job_documents').insert(photo?{job_id:id,uploaded_by:user.id,file_path:path,category,notes,review_status:'Pending'}:{job_id:id,uploaded_by:user.id,file_path:path,file_name:f.name,document_type:f.type||'document'}))}catch(e){throw Error('File uploaded but metadata failed: '+e.message+'; administrator may need to remove orphan file.')}}
 
