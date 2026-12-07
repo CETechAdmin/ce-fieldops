@@ -34,9 +34,33 @@ const {data,error}=await db.functions.invoke('manage-employees',{
  return data;
 }
 async function crew(){
- requireAdmin();const result=await employeeAction({action:'list'});const p=panel();heading(p,'Crew directory');
- button(p,'+ Add employee',employeeEditor);
- for(const r of result.employees){const a=el('article',null,p);heading(a,r.full_name);el('p',r.email+' — '+r.role,a);el('small',(r.active?'Active':'Inactive')+(r.must_change_password?' • Password change required':''),a);}
+  requireAdmin();
+  const result=await employeeAction({action:'list'});
+  const p=panel();
+  heading(p,'Crew directory');
+  button(p,'+ Add employee',employeeEditor);
+
+  for(const r of result.employees){
+    const a=el('article',null,p);
+    heading(a,r.full_name);
+    el('p',r.email+' - '+r.role,a);
+    el('small',(r.active?'Active':'Inactive')+(r.must_change_password?' • Password change required':''),a);
+
+    if(r.role==='technician'){
+      const action=r.active?'deactivate':'reactivate';
+      const label=r.active?'Deactivate employee':'Reactivate employee';
+
+      button(a,label,async()=>{
+        if(!window.confirm(label+': '+r.full_name+'?'))return;
+        await employeeAction({
+          action:action,
+          employee_id:r.id
+        });
+        await crew();
+        msg('Employee '+(action==='deactivate'?'deactivated':'reactivated')+' successfully.');
+      });
+    }
+  }
 }
 function employeeEditor(){
  requireAdmin();const p=panel();heading(p,'Add employee');
