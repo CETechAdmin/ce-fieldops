@@ -20,7 +20,90 @@ function passwordScreen(required){
  else button(p,'Sign out',async()=>{await q(db.auth.signOut());await start()});
 }
 function login(){const p=panel();heading(p,'Employee sign in');const email=field(p,'Email','email'),pw=field(p,'Password','password');button(p,'Sign in',async()=>{await q(db.auth.signInWithPassword({email:email.value.trim(),password:pw.value}));await start()})}
-async function home(){const jobs=await q(db.from('jobs').select('*').order('created_at',{ascending:false}));const p=panel();heading(p,admin()?'Operations dashboard':'My assigned jobs');el('p',jobs.length+' jobs',p);for(const j of jobs){const a=el('article',null,p);heading(a,j.job_number+' — '+j.job_name);el('p',j.address,a);el('small',j.status+' • '+j.progress+'%',a);const pr=el('progress',null,a);pr.max=100;pr.value=j.progress;button(a,'Open job',()=>detail(j.id))}}
+async function home(){
+  const jobs=await q(db.from('jobs').select('*').order('created_at',{ascending:false}));
+
+  const p=panel();
+
+  if(admin()){
+    heading(p,'Administrator Dashboard');
+    el('p','Welcome, '+profile.full_name,p);
+
+    const stats=el('div',null,p);
+    stats.className='stats';
+
+    const counts=[
+      ['Active Jobs',jobs.filter(j=>j.status!=='Completed').length],
+      ['Pending QC',jobs.filter(j=>j.status==='Pending Review').length],
+      ['Completed',jobs.filter(j=>j.status==='Completed').length]
+    ];
+
+    for(const [label,count] of counts){
+      const card=el('div',null,stats);
+      el('strong',count,card);
+      el('small',label,card);
+    }
+
+    const grid=el('div',null,p);
+    grid.className='dashboard-grid';
+
+    function tile(icon,label,action){
+      const b=button(grid,null,action||(()=>{}));
+      b.className='dashboard-tile';
+      const i=el('span',icon,b);
+      i.className='tile-icon';
+      i.setAttribute('aria-hidden','true');
+      el('span',label,b);
+      if(!action){
+        b.disabled=true;
+        el('small','Coming soon',b);
+      }
+    }
+
+    tile('📥','Import Work Order',null);
+    tile('➕','Create Job',()=>editor());
+    tile('💼','Manage Jobs',()=>jobList('All Jobs',jobs));
+    tile('👥','Manage Employees',crew);
+    tile('📋','QC Review',()=>jobList('Pending QC',jobs.filter(j=>j.status==='Pending Review')));
+    tile('✓','Completed Jobs',()=>jobList('Completed Jobs',jobs.filter(j=>j.status==='Completed')));
+    tile('📊','Reports',null);
+    tile('⚙','Settings',()=>passwordScreen(false));
+
+  }else{
+    heading(p,'My assigned jobs');
+    el('p',jobs.length+' jobs',p);
+    renderJobCards(p,jobs);
+  }
+}
+
+function jobList(title,jobs){
+  requireAdmin();
+  const p=panel();
+  button(p,'← Dashboard',home);
+  heading(p,title);
+  el('p',jobs.length+' jobs',p);
+  renderJobCards(p,jobs);
+}
+
+function renderJobCards(p,jobs){
+  if(!jobs.length){
+    el('p','No jobs to display.',p);
+    return;
+  }
+
+  for(const j of jobs){
+    const a=el('article',null,p);
+    heading(a,j.job_number+' — '+j.job_name);
+    el('p',j.address,a);
+    el('small',j.status+' • '+j.progress+'%',a);
+
+    const pr=el('progress',null,a);
+    pr.max=100;
+    pr.value=j.progress;
+
+    button(a,'Open job',()=>detail(j.id));
+  }
+}
 async function employeeAction(body){
  requireAdmin();
 const {data:{session},error:sessionError}=await db.auth.getSession();
