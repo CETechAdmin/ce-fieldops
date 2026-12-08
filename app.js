@@ -70,9 +70,28 @@ async function home(){
     tile('⚙','Settings',()=>passwordScreen(false));
 
   }else{
-    heading(p,'My assigned jobs');
-    el('p',jobs.length+' jobs',p);
-    renderJobCards(p,jobs);
+heading(p,'Technician Dashboard');
+el('p','Welcome, '+profile.full_name,p);
+
+const stats=el('div',null,p);
+stats.className='stats';
+
+const counts=[
+  ['Assigned',jobs.filter(j=>j.status==='Assigned').length],
+  ['In Progress',jobs.filter(j=>j.status==='In Progress').length],
+  ['Pending QC',jobs.filter(j=>j.status==='Pending Review').length],
+  ['Completed',jobs.filter(j=>j.status==='Completed').length]
+];
+
+for(const [label,count] of counts){
+  const card=el('div',null,stats);
+  card.className='stat';
+  el('strong',String(count),card);
+  el('small',label,card);
+}
+
+heading(p,'My Assigned Jobs');
+renderJobCards(p,jobs);
   }
 }
 
