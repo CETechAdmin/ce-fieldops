@@ -1,1 +1,304 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#175bd1"><title>C&E FieldOps</title><link rel="manifest" href="manifest.json"><style>*{box-sizing:border-box}body{margin:0;background:#f0f5fc;color:#18304e;font:16px system-ui}header{background:#175bd1;color:white;padding:22px}header h1{margin:0;font-size:26px}main{max-width:850px;margin:auto;padding:16px}section,article{background:white;border:1px solid #dbe5f2;border-radius:14px;padding:18px;margin:12px 0}button,input,select,textarea{font:inherit;border-radius:8px;padding:10px;border:1px solid #c5d4e8}button{background:#175bd1;color:white;border:0;cursor:pointer;margin:4px 0}button.secondary{background:#e8f0ff;color:#175bd1}input,textarea,select{width:100%;margin:5px 0 12px}label{display:block;font-weight:600}h2,h3{margin:0 0 12px}small{color:#56708d}header small{color:white}.stats{display:flex;gap:10px}.stats div{flex:1;background:white;padding:12px;border-radius:12px}.stats strong{display:block;font-size:25px;color:#175bd1}progress{width:100%;accent-color:#175bd1}img{max-width:100%;max-height:260px;border-radius:8px}a{color:#175bd1}p{white-space:pre-wrap;overflow-wrap:anywhere}.notice{background:#fff4d9;padding:12px;border-radius:8px;font-size:14px}nav{display:flex;gap:8px;flex-wrap:wrap}button.danger{background:#a42626;color:white}.attachment-actions{display:flex;flex-wrap:wrap;gap:8px}.attachment-actions[hidden]{display:none}button:disabled{opacity:.55}</style><header><h1>C&E FieldOps</h1><small>Connect. Execute. Deliver.</small></header><main><div id="message" role="status"></div><section id="nav" hidden></section><div id="view"></div></main><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="app.js?v=5"></script></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#124783">
+<title>C&E FieldOps</title>
+<link rel="manifest" href="manifest.json">
+
+<style>
+:root {
+  --primary: #175bd1;
+  --navy: #124783;
+  --background: #f0f5fc;
+  --surface: #ffffff;
+  --text: #18304e;
+  --muted: #56708d;
+  --border: #dbe5f2;
+  --danger: #a42626;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+  font: 16px system-ui, sans-serif;
+  min-height: 100vh;
+}
+
+header {
+  background: linear-gradient(135deg, #124783, #175bd1);
+  color: white;
+  padding: 24px 20px;
+  box-shadow: 0 3px 12px #12478320;
+}
+
+header h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 750;
+}
+
+header small {
+  display: block;
+  margin-top: 5px;
+  color: #dceaff;
+  letter-spacing: .5px;
+}
+
+main {
+  max-width: 1100px;
+  margin: auto;
+  padding: 18px;
+}
+
+section, article {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 18px;
+  margin: 12px 0;
+  box-shadow: 0 2px 8px #18304e08;
+}
+
+button, input, select, textarea {
+  font: inherit;
+  border-radius: 10px;
+  padding: 12px;
+  border: 1px solid #c5d4e8;
+}
+
+button {
+  background: var(--primary);
+  color: white;
+  border: 0;
+  cursor: pointer;
+  margin: 5px 8px 5px 0;
+  min-height: 44px;
+  font-weight: 600;
+}
+
+button:hover {
+  filter: brightness(.95);
+}
+
+button.secondary {
+  background: #e8f0ff;
+  color: var(--primary);
+}
+
+button.danger {
+  background: var(--danger);
+  color: white;
+}
+
+button:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid #8cb8ff;
+  outline-offset: 2px;
+}
+
+input, textarea, select {
+  width: 100%;
+  margin: 6px 0 14px;
+  background: white;
+  color: var(--text);
+}
+
+textarea {
+  min-height: 100px;
+  resize: vertical;
+}
+
+label {
+  display: block;
+  font-weight: 600;
+}
+
+h2, h3 {
+  margin: 0 0 12px;
+}
+
+small {
+  color: var(--muted);
+}
+
+p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+a {
+  color: var(--primary);
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.stats div {
+  background: white;
+  border: 1px solid var(--border);
+  padding: 16px 10px;
+  border-radius: 12px;
+  text-align: center;
+}
+
+.stats strong {
+  display: block;
+  font-size: 28px;
+  color: var(--primary);
+}
+
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin: 18px 0;
+}
+
+.dashboard-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: white;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 20px 12px;
+  min-height: 120px;
+  width: 100%;
+  margin: 0;
+  text-align: center;
+  box-shadow: 0 3px 10px #18304e0a;
+}
+
+.dashboard-tile:hover {
+  background: #edf4ff;
+  border-color: var(--primary);
+}
+
+.tile-icon {
+  font-size: 30px;
+  color: var(--primary);
+}
+
+progress {
+  display: block;
+  width: 100%;
+  height: 12px;
+  margin: 12px 0;
+  accent-color: var(--primary);
+}
+
+img {
+  max-width: 100%;
+  max-height: 260px;
+  border-radius: 8px;
+}
+
+.notice {
+  background: #fff4d9;
+  padding: 12px;
+  border-radius: 10px;
+  font-size: 14px;
+  margin-bottom: 12px;
+}
+
+nav {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#nav {
+  padding: 14px;
+}
+
+#nav p {
+  margin: 0 0 10px;
+  font-weight: 600;
+}
+
+.attachment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+@media (min-width: 850px) {
+  .dashboard-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  main {
+    padding: 12px;
+  }
+
+  header {
+    padding: 20px 16px;
+  }
+
+  header h1 {
+    font-size: 25px;
+  }
+
+  section, article {
+    padding: 14px;
+  }
+
+  .dashboard-grid {
+    gap: 10px;
+  }
+
+  .stats {
+    gap: 8px;
+  }
+
+  .stats strong {
+    font-size: 24px;
+  }
+}
+</style>
+</head>
+
+<body>
+<header>
+  <h1>C&amp;E FieldOps</h1>
+  <small>Connect. Execute. Deliver.</small>
+</header>
+
+<main>
+  <div id="message" role="status"></div>
+  <section id="nav" hidden></section>
+  <div id="view"></div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="app.js?v=5"></script>
+</body>
+</html>
