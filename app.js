@@ -516,7 +516,8 @@ async function extractPDFText(file) {
 
   const pdfjs = await window.loadPDFJS();
   const data = await file.arrayBuffer();
-  const pdf = await pdfjs.getDocument({ data }).promise;
+ const loadingTask = pdfjs.getDocument({ data });
+const pdf = await loadingTask.promise;
   const pages = [];
 
   try {
@@ -534,7 +535,7 @@ async function extractPDFText(file) {
 
     return pages.join('\n\n').trim();
   } finally {
-    await pdf.destroy();
+   await loadingTask.destroy();
   }
 }
 start().catch(e=>{login();fail(e)});
