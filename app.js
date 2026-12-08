@@ -509,5 +509,33 @@ async function detail(id, section = 'overview') {
     return;
   }
 }
+async function extractPDFText(file) {
+  if (!file || !/\.pdf$/i.test(file.name)) {
+    throw new Error('Please select a PDF file.');
+  }
+
+  const pdfjs = await window.loadPDFJS();
+  const data = await file.arrayBuffer();
+  const pdf = await pdfjs.getDocument({ data }).promise;
+  const pages = [];
+
+  try {
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const content = await page.getTextContent();
+
+      const text = content.items
+        .map(item => (item.str || '') +
+          (item.hasEOL ? '\n' : ' '))
+        .join('');
+
+      pages.push(text);
+    }
+
+    return pages.join('\n\n').trim();
+  } finally {
+    await pdf.destroy();
+  }
+}
 start().catch(e=>{login();fail(e)});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
