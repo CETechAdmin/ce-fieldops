@@ -205,6 +205,309 @@ async function replaceDocument(id,row,file){
 function danger(p,t,f){const b=button(p,t,f);b.className='danger';return b;}
 
 async function openFile(bucket,path){const r=await q(db.storage.from(bucket).createSignedUrl(path,120));location.href=r.signedUrl}
-async function detail(id){const j=await q(db.from('jobs').select('*').eq('id',id).single());const [docs,photos,tasks,comments]=await Promise.all(['job_documents','job_photos','job_checklists','job_comments'].map(t=>q(db.from(t).select('*').eq('job_id',id))));const p=panel();button(p,'← Jobs',home);heading(p,j.job_number+' — '+j.job_name);el('p',j.customer+'\n'+j.address+'\nDue: '+(j.due_date||'Not set'),p);el('p',j.status,p);if(admin())button(p,'Edit / assign',()=>editor(j));heading(p,'Scope');el('p',j.scope_of_work,p);heading(p,'Documents');for(const d of docs){const a=el('article',null,p);button(a,d.file_name,()=>openFile('job-documents',d.file_path));if(admin()){const actions=el('div',null,a);actions.className='attachment-actions';button(actions,'Replace document',async()=>{const r=el('div',null,a);const file=field(r,'Choose replacement file','file');button(r,'Confirm replacement',()=>replaceDocument(id,d,file.files[0]));button(r,'Cancel',()=>{r.remove();actions.hidden=false;});actions.hidden=true;});danger(actions,'Delete document',()=>deleteAttachment(id,d,false));}}heading(p,'Progress');const pr=field(p,'Percent complete','number',j.progress);pr.min=0;pr.max=100;button(p,'Update progress',async()=>{const n=Number(pr.value);if(!Number.isInteger(n)||n<0||n>100)throw Error('Enter 0–100');await q(db.rpc('update_job_progress',{target_job:id,new_progress:n}));await detail(id)});if(admin())button(p,'Approve / complete job',async()=>{await q(db.from('jobs').update({status:'Completed',progress:100}).eq('id',id));await detail(id)});heading(p,'Checklist');for(const t of tasks)button(p,(t.completed?'✓ ':'○ ')+t.task,async()=>{await q(db.rpc('complete_task',{target_task:t.id,task_done:!t.completed}));await detail(id)});if(admin()){const t=field(p,'New task');button(p,'Add task',async()=>{if(!t.value.trim())return;await q(db.from('job_checklists').insert({job_id:id,task:t.value.trim()}));await detail(id)})}heading(p,'Photos');const cat=select(p,'Category',['Before','During','After','Quality control']),notes=field(p,'Photo notes'),f=field(p,'Choose photos','file');f.accept='image/*';f.multiple=true;button(p,'Upload photos',async()=>{for(const file of f.files)await upload(id,file,true,cat.value,notes.value);await detail(id)});for(const ph of photos){const a=el('article',null,p);el('p',ph.category+' • '+ph.review_status+'\n'+(ph.notes||'')+'\n'+(ph.review_notes||''),a);button(a,'View photo',()=>openFile('job-photos',ph.file_path));if(admin()){danger(a,'Delete photo',()=>deleteAttachment(id,ph,true));const n=field(a,'Review notes','text',ph.review_notes);for(const status of ['Approved','Rejected'])button(a,status,async()=>{await q(db.from('job_photos').update({review_status:status,review_notes:n.value}).eq('id',ph.id));await detail(id)})}}heading(p,'Comments');for(const c of comments)el('p',new Date(c.created_at).toLocaleString()+'\n'+c.comment,p);const c=field(p,'Add comment','textarea');button(p,'Post comment',async()=>{if(!c.value.trim())return;await q(db.from('job_comments').insert({job_id:id,employee_id:user.id,comment:c.value.trim()}));await detail(id)})}
+async function detail(id, section = 'overview') {
+  const j = await q(db.from('jobs').select('*').eq('id', id).single());
+
+  const [docs, photos, tasks, comments] = await Promise.all(
+    ['job_documents', 'job_photos', 'job_checklists', 'job_comments']
+      .map(t => q(db.from(t).select('*').eq('job_id', id)))
+  );
+
+  const p = panel();
+
+  if (section === 'overview') {
+    button(p, '← Jobs', home);
+  } else {
+    button(p, '← Job overview', () => detail(id));
+  }
+
+  const header = el('div', null, p);
+  header.style.cssText = 'background:#174d91;color:white;padding:20px;border-radius:14px;margin:12px 0;';
+
+  const name = el('h2', j.job_name, header);
+  name.style.color = 'white';
+
+  el('p', j.job_number + ' • ' + j.status, header);
+  el('p', (j.customer || '') + '\n' + (j.address || ''), header);
+  el('p', 'Due: ' + (j.due_date || 'Not set'), header);
+
+  const progress = Math.max(0, Math.min(100, Number(j.progress) || 0));
+
+  const track = el('div', null, header);
+  track.style.cssText = 'height:10px;background:rgba(255,255,255,.25);border-radius:10px;overflow:hidden;';
+
+  const fill = el('div', null, track);
+  fill.style.cssText = 'height:100%;background:#ffffff;border-radius:10px;width:' + progress + '%;';
+
+  el('p', progress + '% complete', header);
+
+  if (section === 'overview') {
+    if (admin()) {
+      button(p, 'Edit / assign', () => editor(j));
+    }
+
+    const grid = el('div', null, p);
+    grid.style.cssText = 'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0;';
+
+    const tiles = [
+      ['📋', 'Scope of Work', 'scope', 'View installation requirements'],
+      ['📁', 'Documents & Site Layout', 'documents', docs.length + ' files'],
+      ['☑️', 'Checklist', 'checklist', tasks.filter(t => t.completed).length + ' of ' + tasks.length + ' complete'],
+      ['📷', 'Progress Photos', 'photos', photos.length + ' photos'],
+      ['📍', 'Directions', 'directions', 'Navigate to job site'],
+      ['💬', 'Job Comments', 'comments', comments.length + ' comments']
+    ];
+
+    for (const [symbol, label, target, subtitle] of tiles) {
+      const tile = button(grid, '', () => detail(id, target));
+
+      tile.style.cssText = 'display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:white;color:#174d91;border:1px solid #dbe5f0;border-radius:14px;padding:18px 8px;min-height:130px;width:100%;text-align:center;white-space:normal;box-shadow:0 2px 6px rgba(0,0,0,.05);';
+
+      const icon = el('span', symbol, tile);
+      icon.style.fontSize = '30px';
+
+      const title = el('strong', label, tile);
+      title.style.fontSize = '15px';
+
+      const description = el('small', subtitle, tile);
+      description.style.color = '#64748b';
+    }
+
+    heading(p, 'Job Progress');
+
+    const pr = field(p, 'Percent complete', 'number', progress);
+    pr.min = 0;
+    pr.max = 100;
+
+    button(p, 'Update progress', async () => {
+      const n = Number(pr.value);
+
+      if (pr.value === '' || !Number.isInteger(n) || n < 0 || n > 100) {
+        throw Error('Enter 0–100');
+      }
+
+      await q(db.rpc('update_job_progress', {
+        target_job: id,
+        new_progress: n
+      }));
+
+      await detail(id);
+    });
+
+    if (admin()) {
+      button(p, 'Approve / complete job', async () => {
+        await q(db.from('jobs')
+          .update({ status: 'Completed', progress: 100 })
+          .eq('id', id));
+
+        await detail(id);
+      });
+    }
+
+    return;
+  }
+
+  if (section === 'scope') {
+    heading(p, 'Scope of Work');
+    const scope = el('p', j.scope_of_work || 'No scope provided.', p);
+    scope.style.whiteSpace = 'pre-wrap';
+    return;
+  }
+
+  if (section === 'documents') {
+    heading(p, 'Documents & Site Layout');
+
+    if (!docs.length) {
+      el('p', 'No documents uploaded.', p);
+    }
+
+    for (const d of docs) {
+      const a = el('article', null, p);
+
+      button(a, d.file_name, () =>
+        openFile('job-documents', d.file_path)
+      );
+
+      if (admin()) {
+        const actions = el('div', null, a);
+        actions.className = 'attachment-actions';
+
+        button(actions, 'Replace document', async () => {
+          const r = el('div', null, a);
+          const file = field(r, 'Choose replacement file', 'file');
+
+          button(r, 'Confirm replacement', () =>
+            replaceDocument(id, d, file.files[0])
+          );
+
+          button(r, 'Cancel', () => {
+            r.remove();
+            actions.hidden = false;
+          });
+
+          actions.hidden = true;
+        });
+
+        danger(actions, 'Delete document', () =>
+          deleteAttachment(id, d, false)
+        );
+      }
+    }
+
+    return;
+  }
+
+  if (section === 'checklist') {
+    heading(p, 'Checklist');
+
+    el('p', tasks.filter(t => t.completed).length +
+      ' of ' + tasks.length + ' tasks complete', p);
+
+    for (const t of tasks) {
+      button(p, (t.completed ? '✓ ' : '○ ') + t.task, async () => {
+        await q(db.rpc('complete_task', {
+          target_task: t.id,
+          task_done: !t.completed
+        }));
+
+        await detail(id, 'checklist');
+      });
+    }
+
+    if (admin()) {
+      const t = field(p, 'New task');
+
+      button(p, 'Add task', async () => {
+        if (!t.value.trim()) return;
+
+        await q(db.from('job_checklists').insert({
+          job_id: id,
+          task: t.value.trim()
+        }));
+
+        await detail(id, 'checklist');
+      });
+    }
+
+    return;
+  }
+
+  if (section === 'photos') {
+    heading(p, 'Progress Photos');
+
+    const cat = select(p, 'Category', [
+      'Before', 'During', 'After', 'Quality control'
+    ]);
+
+    const notes = field(p, 'Photo notes');
+    const f = field(p, 'Choose photos', 'file');
+
+    f.accept = 'image/*';
+    f.multiple = true;
+
+    button(p, 'Upload photos', async () => {
+      if (!f.files.length) throw Error('Choose photos first.');
+
+      for (const file of f.files) {
+        await upload(id, file, true, cat.value, notes.value);
+      }
+
+      await detail(id, 'photos');
+    });
+
+    for (const ph of photos) {
+      const a = el('article', null, p);
+
+      el('p', ph.category + ' • ' + ph.review_status +
+        '\n' + (ph.notes || '') +
+        '\n' + (ph.review_notes || ''), a);
+
+      button(a, 'View photo', () =>
+        openFile('job-photos', ph.file_path)
+      );
+
+      if (admin()) {
+        danger(a, 'Delete photo', () =>
+          deleteAttachment(id, ph, true)
+        );
+
+        const n = field(a, 'Review notes', 'text', ph.review_notes);
+
+        for (const status of ['Approved', 'Rejected']) {
+          button(a, status, async () => {
+            await q(db.from('job_photos')
+              .update({
+                review_status: status,
+                review_notes: n.value
+              })
+              .eq('id', ph.id));
+
+            await detail(id, 'photos');
+          });
+        }
+      }
+    }
+
+    return;
+  }
+
+  if (section === 'directions') {
+    heading(p, 'Directions');
+
+    const address = (j.address || '').trim();
+
+    if (!address) {
+      el('p', 'No job address has been entered.', p);
+      return;
+    }
+
+    el('p', address, p);
+
+    button(p, 'Open Google Maps', () => {
+      window.open(
+        'https://www.google.com/maps/dir/?api=1&destination=' +
+        encodeURIComponent(address),
+        '_blank',
+        'noopener,noreferrer'
+      );
+    });
+
+    button(p, 'Open Apple Maps', () => {
+      window.open(
+        'https://maps.apple.com/?daddr=' +
+        encodeURIComponent(address) + '&dirflg=d',
+        '_blank',
+        'noopener,noreferrer'
+      );
+    });
+
+    return;
+  }
+
+  if (section === 'comments') {
+    heading(p, 'Job Comments');
+
+    for (const c of comments) {
+      el('p', new Date(c.created_at).toLocaleString() +
+        '\n' + c.comment, p);
+    }
+
+    const c = field(p, 'Add comment', 'textarea');
+
+    button(p, 'Post comment', async () => {
+      if (!c.value.trim()) return;
+
+      await q(db.from('job_comments').insert({
+        job_id: id,
+        employee_id: user.id,
+        comment: c.value.trim()
+      }));
+
+      await detail(id, 'comments');
+    });
+
+    return;
+  }
+}
 start().catch(e=>{login();fail(e)});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
