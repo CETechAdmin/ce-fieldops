@@ -60,7 +60,7 @@ async function home(){
       }
     }
 
-    tile('📥','Import Work Order',null);
+    tile('📥','Import Work Order',importWorkOrder);
     tile('➕','Create Job',()=>editor());
     tile('💼','Manage Jobs',()=>jobList('All Jobs',jobs));
     tile('👥','Manage Employees',crew);
@@ -537,6 +537,68 @@ const pdf = await loadingTask.promise;
   } finally {
    await loadingTask.destroy();
   }
+}
+function importWorkOrder() {
+  requireAdmin();
+
+  const p = panel();
+
+  button(p, '← Dashboard', home);
+  heading(p, 'Import Work Order');
+
+  el('p', 'Select a PDF work order or quote to extract project information.', p);
+
+  const picker = el('input', null, p);
+  picker.type = 'file';
+  picker.accept = '.pdf,application/pdf';
+
+  const status = el('p', '', p);
+
+  const preview = el('textarea', null, p);
+  preview.rows = 18;
+  preview.style.width = '100%';
+  preview.readOnly = true;
+  preview.hidden = true;
+
+  let busy = false;
+
+  button(p, 'Extract PDF Information', async () => {
+    if (busy) return;
+
+    const file = picker.files[0];
+
+    if (!file) {
+      status.textContent = 'Please select a PDF file.';
+      return;
+    }
+
+    if (file.size > 20 * 1024 * 1024) {
+      status.textContent = 'PDF exceeds the 20 MB limit.';
+      return;
+    }
+
+    busy = true;
+    preview.hidden = true;
+    preview.value = '';
+    status.textContent = 'Reading PDF...';
+
+    try {
+      const text = await extractPDFText(file);
+
+      if (!text.trim()) {
+        status.textContent = 'No readable text found. Scanned PDFs are not currently supported.';
+        return;
+      }
+
+      preview.value = text;
+      preview.hidden = false;
+      status.textContent = 'PDF extracted successfully. Review the information below.';
+    } catch (error) {
+      status.textContent = 'Unable to read the PDF.';
+    } finally {
+      busy = false;
+    }
+  });
 }
 start().catch(e=>{login();fail(e)});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
