@@ -738,7 +738,45 @@ function parseWorkOrder(text) {
 
         result.scope_of_work = scope.join('\n');
       }
-    }return result;
+    }
+   // Recognize additional work order formats
+  if (!result.job_name) {
+    result.job_name = readField(
+      /^Site Name:\s*(.+?)(?:\s+Revision Date:.*)?$/i
+    );
+  }
+
+  if (!result.customer) {
+    const company = lines.find(line =>
+      /^Advantage Technology\s*•/i.test(line)
+    );
+
+    if (company) {
+      result.customer = 'Advantage Technology';
+    }
+  }
+
+  if (!result.scope_of_work) {
+    const start = lines.findIndex(line =>
+      /^General Description\s*$/i.test(line)
+    );
+
+    if (start >= 0) {
+      const description = [];
+
+      for (let i = start + 1; i < lines.length; i++) {
+        if (/^(Communications Closets|Scope of Work|Notes:)/i.test(lines[i])) {
+          break;
+        }
+
+        description.push(lines[i]);
+      }
+
+      result.scope_of_work = description.join(' ');
+    }
+  }
+
+  return result;
 }
 async function extractPDFText(file) {
   if (!file || !/\.pdf$/i.test(file.name)) {
