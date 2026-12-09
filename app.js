@@ -748,7 +748,7 @@ function parseWorkOrder(text) {
 
   if (!result.customer) {
     const company = lines.find(line =>
-      /^Advantage Technology\s*•/i.test(line)
+     /^Advantage\s+Technology\b/i.test(line)
     );
 
     if (company) {
