@@ -775,7 +775,35 @@ function parseWorkOrder(text) {
       result.scope_of_work = description.join(' ');
     }
   }
+  // Recognize C&E quote installation sections
+  if (!result.scope_of_work) {
+    const sections = [];
+    let current = null;
 
+    for (const line of lines) {
+      if (/^Installation of:\s*$/i.test(line)) {
+        current = [];
+        sections.push(current);
+        continue;
+      }
+
+      if (/^(Services|Subtotal|Total|Tax|Balance Due)\b/i.test(line) ||
+          /^\d[\d,.]*\s+[\d,.]+\s+[\d,.]+$/.test(line) ||
+          /[$£€]|\b(price|rate|amount|cost)\b/i.test(line)) {
+        current = null;
+        continue;
+      }
+
+      if (current !== null) {
+        current.push(line);
+      }
+    }
+
+    result.scope_of_work = sections
+      .filter(section => section.length > 0)
+      .map(section => section.join('\n'))
+      .join('\n\n');
+  }
   return result;
 }
 async function extractPDFText(file) {
