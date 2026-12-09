@@ -623,7 +623,7 @@ async function detail(id, section = 'overview') {
     return;
   }
 }
-function parseWorkOrder(text) {
+function parseWorkOrder(text, fileName = '') {
   const lines = text.split(/\r?\n/)
     .map(line => line.trim())
     .filter(Boolean);
@@ -804,6 +804,17 @@ function parseWorkOrder(text) {
       .map(section => section.join('\n'))
       .join('\n\n');
   }
+    // Use filename when job name is missing
+  if (!result.job_name && fileName) {
+    result.job_name = fileName
+      .replace(/\.pdf$/i, '')
+      .replace(/^quote[\s_-]*\d+/i, '')
+      .replace(/[._-]\d{6,8}$/, '')
+      .replace(/[._-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
   return result;
 }
 async function extractPDFText(file) {
@@ -887,7 +898,9 @@ function importWorkOrder() {
         return;
       }
 
-      preview.value = text;if (!preview.reviewButton) {
+      preview.value = text;
+preview.fileName = file.name;
+if (!preview.reviewButton) {
   preview.reviewButton = el('button', 'Review Imported Job', p);
   preview.reviewButton.type = 'button';
 
@@ -895,12 +908,12 @@ function importWorkOrder() {
     if (busy || preview.hidden || !preview.value.trim()) return;
 
     try {
-      requireAdmin();
-      const imported = parseWorkOrder(preview.value);
-      await editor(null, imported);
-    } catch (error) {
-      fail(error);
-    }
+    requireAdmin();
+    const imported = parseWorkOrder(preview.value, preview.fileName);
+    await editor(null, imported);
+} catch (error) {
+    fail(error);
+}
   };
 }
       preview.hidden = false;
