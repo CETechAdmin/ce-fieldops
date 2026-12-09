@@ -180,7 +180,121 @@ function employeeEditor(){
  });
  button(p,'Cancel',crew);
 }
-async function editor(j){if(!admin())return;const crew=await q(db.from('employees').select('*').eq('active',true).eq('role','technician'));const assigned=j?await q(db.from('job_assignments').select('employee_id').eq('job_id',j.id)):[];const p=panel();heading(p,j?'Edit job':'Create job');const num=field(p,'Job number','text',j?.job_number),name=field(p,'Job name','text',j?.job_name),customer=field(p,'Customer','text',j?.customer),address=field(p,'Address','text',j?.address),scope=field(p,'Scope of work','textarea',j?.scope_of_work),due=field(p,'Due date','date',j?.due_date);heading(p,'Assign technicians');const checks=crew.map(c=>{const l=el('label',null,p),x=el('input',null,l);x.type='checkbox';x.style.width='auto';x.checked=assigned.some(a=>a.employee_id===c.id);l.append(document.createTextNode(c.full_name));return [c.id,x]});const files=field(p,'Attach work orders or maps','file');files.multiple=true;button(p,'Save job',async()=>{if(!num.value.trim()||!name.value.trim())throw Error('Job number and name required');const data={job_number:num.value.trim(),job_name:name.value.trim(),customer:customer.value,address:address.value,scope_of_work:scope.value,due_date:due.value||null};const saved=await q(j?db.from('jobs').update(data).eq('id',j.id).select().single():db.from('jobs').insert(data).select().single());j=saved;for(const [id,x] of checks){const was=assigned.some(a=>a.employee_id===id);if(x.checked&&!was){await q(db.from('job_assignments').upsert({job_id:j.id,employee_id:id}));assigned.push({employee_id:id})}if(!x.checked&&was){await q(db.from('job_assignments').delete().eq('job_id',j.id).eq('employee_id',id));assigned.splice(assigned.findIndex(a=>a.employee_id===id),1)}}for(const f of files.files)await upload(j.id,f,false);await detail(j.id)})}
+async function editor(j, imported = null) {
+  requireAdmin();
+
+  const crew = await q(db.from('employees')
+    .select('*')
+    .eq('active', true)
+    .eq('role', 'technician'));
+
+  const assigned = j
+    ? await q(db.from('job_assignments')
+        .select('employee_id')
+        .eq('job_id', j.id))
+    : [];
+
+  const p = panel();
+  const values = j || imported || {};
+
+  heading(p, j ? 'Edit job' :
+    imported ? 'Review Imported Job' : 'Create job');
+
+  if (imported && !j) {
+    el('p', 'Verify all imported information before saving. Remove any confidential pricing or financial information.', p);
+  }
+
+  const num = field(p, 'Job number', 'text', values.job_number);
+  const name = field(p, 'Job name', 'text', values.job_name);
+  const customer = field(p, 'Customer', 'text', values.customer);
+  const address = field(p, 'Address', 'text', values.address);
+  const scope = field(p, 'Scope of work', 'textarea', values.scope_of_work);
+  const due = field(p, 'Due date', 'date', values.due_date);
+
+  heading(p, 'Assign technicians');
+
+  const checks = crew.map(c => {
+    const l = el('label', null, p);
+    const x = el('input', null, l);
+    x.type = 'checkbox';
+    x.style.width = 'auto';
+    x.checked = assigned.some(a => a.employee_id === c.id);
+    l.append(document.createTextNode(c.full_name));
+    return [c.id, x];
+  });
+
+  const files = field(p, 'Attach work orders or maps', 'file');
+  files.multiple = true;
+
+  if (imported && !j) {
+    el('p', 'Only attach documents approved for technician access. The original imported PDF is not automatically attached.', p);
+  }
+
+  let saving = false;
+
+  button(p, 'Save job', async () => {
+    requireAdmin();
+
+    if (saving) return;
+
+    if (!num.value.trim() || !name.value.trim()) {
+      throw Error('Job number and name required');
+    }
+
+    if (imported && !j &&
+        !window.confirm('Confirm that all job information and selected attachments are approved for technician access.')) {
+      return;
+    }
+
+    saving = true;
+
+    try {
+      const data = {
+        job_number: num.value.trim(),
+        job_name: name.value.trim(),
+        customer: customer.value,
+        address: address.value,
+        scope_of_work: scope.value,
+        due_date: due.value || null
+      };
+
+      const saved = await q(j
+        ? db.from('jobs').update(data).eq('id', j.id).select().single()
+        : db.from('jobs').insert(data).select().single());
+
+      j = saved;
+
+      for (const [id, x] of checks) {
+        const was = assigned.some(a => a.employee_id === id);
+
+        if (x.checked && !was) {
+          await q(db.from('job_assignments')
+            .upsert({job_id: j.id, employee_id: id}));
+          assigned.push({employee_id: id});
+        }
+
+        if (!x.checked && was) {
+          await q(db.from('job_assignments')
+            .delete()
+            .eq('job_id', j.id)
+            .eq('employee_id', id));
+
+          assigned.splice(
+            assigned.findIndex(a => a.employee_id === id), 1);
+        }
+      }
+
+      for (const f of files.files) {
+        await upload(j.id, f, false);
+      }
+
+      await detail(j.id);
+
+    } finally {
+      saving = false;
+    }
+  });
+}
 async function upload(id,f,photo,category,notes){const bucket=photo?'job-photos':'job-documents',path=id+'/'+crypto.randomUUID()+'-'+f.name.replace(/[^a-zA-Z0-9._-]/g,'_');await q(db.storage.from(bucket).upload(path,f));try{await q(db.from(photo?'job_photos':'job_documents').insert(photo?{job_id:id,uploaded_by:user.id,file_path:path,category,notes,review_status:'Pending'}:{job_id:id,uploaded_by:user.id,file_path:path,file_name:f.name,document_type:f.type||'document'}))}catch(e){throw Error('File uploaded but metadata failed: '+e.message+'; administrator may need to remove orphan file.')}}
 
 function requireAdmin(){if(!admin()||!profile.active||profile.must_change_password)throw Error('Administrator access required.');}
@@ -509,7 +623,60 @@ async function detail(id, section = 'overview') {
     return;
   }
 }
-async function extractPDFText(file) {
+function parseWorkOrder(text) {
+  const lines = text.split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean);
+
+  function readField(pattern) {
+    for (const line of lines) {
+      const match = line.match(pattern);
+      if (match && match[1]) {
+        return match[1].trim();
+      }
+    }
+    return '';
+  }
+
+  const result = {
+    job_number: readField(
+      /^(?:work order|job|quote|estimate)\s*(?:number|no\.?|#)\s*:?\s+(.+)$/i
+    ),
+    job_name: readField(
+      /^(?:job name|project name|project|job title)\s*:\s*(.+)$/i
+    ),
+    customer: readField(
+      /^(?:customer|client)\s*:\s*(.+)$/i
+    ),
+    address: readField(
+      /^(?:site address|job address|service address)\s*:\s*(.+)$/i
+    ),
+    scope_of_work: '',
+    due_date: ''
+  };
+
+  const addressIndex = lines.findIndex(
+    line => /^ADDRESS$/i.test(line)
+  );
+
+  if (addressIndex >= 0) {
+    if (!result.customer) {
+      result.customer = lines[addressIndex + 1] || '';
+    }
+
+    if (!result.address) {
+      const street = lines[addressIndex + 2] || '';
+      const city = lines[addressIndex + 3] || '';
+
+      if (/^\d+\s/.test(street) &&
+          /\b\d{5}(?:-\d{4})?$/.test(city)) {
+        result.address = street + ', ' + city;
+      }
+    }
+  }
+
+  return result;
+}async function extractPDFText(file) {
   if (!file || !/\.pdf$/i.test(file.name)) {
     throw new Error('Please select a PDF file.');
   }
@@ -590,7 +757,22 @@ function importWorkOrder() {
         return;
       }
 
-      preview.value = text;
+      preview.value = text;if (!preview.reviewButton) {
+  preview.reviewButton = el('button', 'Review Imported Job', p);
+  preview.reviewButton.type = 'button';
+
+  preview.reviewButton.onclick = async () => {
+    if (busy || preview.hidden || !preview.value.trim()) return;
+
+    try {
+      requireAdmin();
+      const imported = parseWorkOrder(preview.value);
+      await editor(null, imported);
+    } catch (error) {
+      fail(error);
+    }
+  };
+}
       preview.hidden = false;
       status.textContent = 'PDF extracted successfully. Review the information below.';
     } catch (error) {
