@@ -675,8 +675,72 @@ function parseWorkOrder(text) {
     }
   }
 
-  return result;
-}async function extractPDFText(file) {
+      // Remove blank placeholders
+    if (!/[a-z0-9]/i.test(result.job_number || '')) {
+      result.job_number = '';
+    }
+
+    // Recognize alternate project titles
+    if (!result.job_name) {
+      const index = lines.findIndex(line =>
+        /^installation work order$/i.test(line)
+      );
+
+      if (index >= 0) {
+        result.job_name = lines[index + 1] || '';
+      }
+    }
+
+    // Recognize prime contractor
+    if (!result.customer) {
+      result.customer = readField(
+        /^prime\s*:\s*(.+)$/i
+      );
+    }
+
+    // Recognize multiline job site address
+    if (!result.address) {
+      const index = lines.findIndex(line =>
+        /^job site\b/i.test(line)
+      );
+
+      if (index >= 0) {
+        const street = lines[index + 1] || '';
+        const city = lines[index + 2] || '';
+
+        if (/^\d+\s/.test(street) &&
+            /\b\d{5}(?:-\d{4})?$/.test(city)) {
+          result.address = street + ', ' + city;
+        }
+      }
+    }
+
+    // Recognize alternate scope heading
+    if (!result.scope_of_work) {
+      const index = lines.findIndex(line =>
+        /^scope at a glance\s*:?$/i.test(line)
+      );
+
+      if (index >= 0) {
+        const scope = [];
+
+        for (let i = index + 1; i < lines.length; i++) {
+          if (/^(scope boundary|technician field copy)/i.test(lines[i])) {
+            break;
+          }
+
+          if (!/^\[\s*\]/.test(lines[i])) break;
+
+          scope.push(
+            lines[i].replace(/^\[\s*\]\s*/, '- ')
+          );
+        }
+
+        result.scope_of_work = scope.join('\n');
+      }
+    }return result;
+}
+async function extractPDFText(file) {
   if (!file || !/\.pdf$/i.test(file.name)) {
     throw new Error('Please select a PDF file.');
   }
