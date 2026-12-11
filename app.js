@@ -1,3 +1,6 @@
+
+const db=supabase.createClient('https://bpkylkepfedooozlmhmn.supabase.co','sb_publishable_4WiiJRNszkNdiv67dfobuA_Nyei9wEf');
+
 const $=id=>document.getElementById(id), el=(tag,text,p)=>{const x=document.createElement(tag);if(text!=null)x.textContent=text;if(p)p.append(x);return x};
 let user,profile; const admin=()=>profile?.role==='admin';
 function msg(t){$('message').textContent=t; $('message').className=t?'notice':''}function fail(e){msg(e.message||String(e))}async function q(p){const r=await p;if(r.error)throw r.error;return r.data}function button(p,t,f){const b=el('button',t,p);b.onclick=async()=>{b.disabled=true;msg('');try{await f()}catch(e){fail(e)}finally{b.disabled=false}};return b}function panel(){ $('view').replaceChildren();return el('section',null,$('view'))}function field(p,t,type='text',v=''){const l=el('label',t,p),x=el(type==='textarea'?'textarea':'input',null,l);if(type!=='textarea')x.type=type;x.value=v??'';return x}function select(p,t,values){const x=el('select',null,el('label',t,p));for(const v of values)el('option',v,x).value=v;return x}function heading(p,t){el('h3',t,p)}
