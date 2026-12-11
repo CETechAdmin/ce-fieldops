@@ -815,6 +815,46 @@ function parseWorkOrder(text, fileName = '') {
       .trim();
   }
 
+// Recognize job site addresses near the end of quotes
+if (!result.address) {
+  for (let i = lines.length - 2; i >= 0; i--) {
+    const street = lines[i];
+    const city = lines[i + 1];
+
+    if (
+      /^\d+\s+.+\b(?:St|Street|Rd|Road|Ave|Avenue|Dr|Drive|Ln|Lane|Blvd|Boulevard|Way|Pike)\.?\s*$/i.test(street) &&
+      /^[A-Za-z][A-Za-z .'-]+,\s*[A-Z]{2}(?:\s+\d{5}(?:-\d{4})?)?$/i.test(city) &&
+      !/Barboursville,\s*WV/i.test(city)
+    ) {
+      result.address = street + ', ' + city;
+      break;
+    }
+  }
+}
+
+// Recognize complete installation quotes
+if (!result.scope_of_work) {
+  const scope = [];
+
+  if (lines.some(line => /^Complete Installation$/i.test(line))) {
+    scope.push('Complete installation of quoted equipment.');
+
+    for (const line of lines) {
+      const match = line.match(
+        /^(\d+)\s*[-–]?\s*(Doors?|Cameras?)$/i
+      );
+
+      if (match) {
+        scope.push('- Install ' + match[1] + ' ' +
+          match[2].toLowerCase() + '.');
+      }
+    }
+
+    result.scope_of_work = scope.join('\n');
+  }
+}
+
+
   return result;
 }
 async function extractPDFText(file) {
