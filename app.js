@@ -210,7 +210,26 @@ async function editor(j, imported = null) {
   const name = field(p, 'Job name', 'text', values.job_name);
   const customer = field(p, 'Customer', 'text', values.customer);
   const address = field(p, 'Address', 'text', values.address);
-  const scope = field(p, 'Scope of work', 'textarea', values.scope_of_work);
+  
+  let checklistInput = null;
+
+  if (imported && !j) {
+    heading(p, 'Proposed Technician Checklist');
+
+    el('p', 'Review, edit or remove suggested tasks before saving. Enter one task per line.', p);
+
+    checklistInput = field(
+      p,
+      'Checklist tasks',
+      'textarea',
+(imported.checklist || []).join('\n')   
+    );
+
+    checklistInput.rows = 10;
+  }
+
+
+ const scope = field(p, 'Scope of work', 'textarea', values.scope_of_work);
   const due = field(p, 'Due date', 'date', values.due_date);
 
   heading(p, 'Assign technicians');
@@ -265,6 +284,35 @@ async function editor(j, imported = null) {
         : db.from('jobs').insert(data).select().single());
 
       j = saved;
+
+      // Save approved technician checklist
+      if (checklistInput) {
+        const tasks = [...new Set(
+          checklistInput.value
+            .split(/\r?\n/)
+            .map(task => task.trim())
+            .filter(Boolean)
+        )];
+
+        const existing = await q(
+          db.from('job_checklists')
+            .select('task')
+            .eq('job_id', j.id)
+        );
+
+        const pending = tasks.filter(task =>
+          !existing.some(t => t.task === task)
+        );
+
+        if (pending.length) {
+          await q(db.from('job_checklists').insert(
+            pending.map(task => ({
+              job_id: j.id,
+              task: task
+            }))
+          ));
+        }
+      }
 
       for (const [id, x] of checks) {
         const was = assigned.some(a => a.employee_id === id);
@@ -967,6 +1015,15 @@ function importWorkOrder() {
       }
     }
 
+
+    // Generate proposed checklist from imported scope
+    imported.checklist = [...new Set(
+      (imported.scope_of_work || '')
+        .split(/\n+|(?<=[.!?])\s+/)
+        .map(task => task.replace(/^[-•]\s*/, '').trim())
+        .filter(task => task.length >= 10)
+        .filter(task => !/[$£€]|\b(price|rate|subtotal|cost|amount)\b/i.test(task))
+    )];
 
     await editor(null, imported);
   });
