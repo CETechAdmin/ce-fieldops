@@ -706,13 +706,15 @@ async function detail(id, section = 'overview') {
             throw Error('Uncheck the completed task before editing.');
           }
 
-          await q(db.from('job_checklists')
-            .update({ task: revised.trim() })
-            .eq('id', t.id)
-            .eq('job_id', id)
-            .eq('completed', false)
-            .select('id')
-            .single());
+          
+          
+          await q(db.rpc('edit_checklist_task_safe', {
+            target_job: id,
+            target_task: t.id,
+            expected_task: t.task,
+            revised_task: revised.trim()
+          }));
+
 
           await detail(id, 'checklist');
         });
@@ -728,13 +730,13 @@ async function detail(id, section = 'overview') {
             'Permanently delete this task?\n\n' + t.task
           )) return;
 
-          await q(db.from('job_checklists')
-            .delete()
-            .eq('id', t.id)
-            .eq('job_id', id)
-            .eq('completed', false)
-            .select('id')
-            .single());
+         
+          await q(db.rpc('delete_checklist_task_safe', {
+            target_job: id,
+            target_task: t.id,
+            expected_task: t.task
+          }));
+
 
           await detail(id, 'checklist');
         });
