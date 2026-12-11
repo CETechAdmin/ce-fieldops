@@ -1,4 +1,3 @@
-const db=supabase.createClient('https://bpkylkepfedooozlmhmn.supabase.co','sb_publishable_4WiiJRNszkNdiv67dfobuA_Nyei9wEf');
 const $=id=>document.getElementById(id), el=(tag,text,p)=>{const x=document.createElement(tag);if(text!=null)x.textContent=text;if(p)p.append(x);return x};
 let user,profile; const admin=()=>profile?.role==='admin';
 function msg(t){$('message').textContent=t; $('message').className=t?'notice':''}function fail(e){msg(e.message||String(e))}async function q(p){const r=await p;if(r.error)throw r.error;return r.data}function button(p,t,f){const b=el('button',t,p);b.onclick=async()=>{b.disabled=true;msg('');try{await f()}catch(e){fail(e)}finally{b.disabled=false}};return b}function panel(){ $('view').replaceChildren();return el('section',null,$('view'))}function field(p,t,type='text',v=''){const l=el('label',t,p),x=el(type==='textarea'?'textarea':'input',null,l);if(type!=='textarea')x.type=type;x.value=v??'';return x}function select(p,t,values){const x=el('select',null,el('label',t,p));for(const v of values)el('option',v,x).value=v;return x}function heading(p,t){el('h3',t,p)}
@@ -886,21 +885,24 @@ const pdf = await loadingTask.promise;
    await loadingTask.destroy();
   }
 }
+
 function importWorkOrder() {
   requireAdmin();
 
   const p = panel();
 
   button(p, '← Dashboard', home);
-  heading(p, 'Import Work Order');
+  heading(p, 'Import Job Package');
 
-  el('p', 'Select a PDF work order or quote to extract project information.', p);
+  el('p', 'Select one or more PDF documents, including quotes, scope of work, materials lists and site drawings.', p);
 
   const picker = el('input', null, p);
   picker.type = 'file';
   picker.accept = '.pdf,application/pdf';
+  picker.multiple = true;
 
   const status = el('p', '', p);
+  const documents = el('div', null, p);
 
   const preview = el('textarea', null, p);
   preview.rows = 18;
@@ -909,61 +911,117 @@ function importWorkOrder() {
   preview.hidden = true;
 
   let busy = false;
+  let extracted = [];
+
+  const review = button(p, 'Review Imported Job', async () => {
+    requireAdmin();
+
+    if (busy || !extracted.length) return;
+
+    const primary = extracted.find(d =>
+      /scope of work|installation work order/i.test(d.text)
+    ) || extracted.find(d =>
+      /\bquote\s*#/i.test(d.text)
+    ) || extracted[0];
+
+    const imported = parseWorkOrder(
+      primary.text,
+      primary.name
+    );
+
+    await editor(null, imported);
+  });
+
+  review.hidden = true;
+
+  picker.onchange = () => {
+    extracted = [];
+    preview.value = '';
+    preview.hidden = true;
+    review.hidden = true;
+    documents.replaceChildren();
+    status.textContent =
+      picker.files.length + ' PDF document(s) selected.';
+  };
 
   button(p, 'Extract PDF Information', async () => {
+    requireAdmin();
+
     if (busy) return;
 
-    const file = picker.files[0];
+    const files = Array.from(picker.files);
 
-    if (!file) {
-      status.textContent = 'Please select a PDF file.';
+    extracted = [];
+    review.hidden = true;
+    preview.hidden = true;
+    preview.value = '';
+    documents.replaceChildren();
+
+    if (!files.length) {
+      status.textContent = 'Please select PDF documents.';
       return;
     }
 
-    if (file.size > 20 * 1024 * 1024) {
-      status.textContent = 'PDF exceeds the 20 MB limit.';
+    if (files.length > 10) {
+      status.textContent = 'Select no more than 10 PDFs.';
+      return;
+    }
+
+    if (files.some(f => f.size > 20 * 1024 * 1024)) {
+      status.textContent = 'Each PDF must be under 20 MB.';
       return;
     }
 
     busy = true;
-    preview.hidden = true;
-    preview.value = '';
-    status.textContent = 'Reading PDF...';
+    picker.disabled = true;
 
     try {
-      const text = await extractPDFText(file);
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
 
-      if (!text.trim()) {
-        status.textContent = 'No readable text found. Scanned PDFs are not currently supported.';
-        return;
+        status.textContent =
+          'Reading document ' + (i + 1) +
+          ' of ' + files.length + '...';
+
+        const text = await extractPDFText(file);
+
+        if (!text.trim()) {
+          throw Error(
+            'No readable text found in ' + file.name
+          );
+        }
+
+        extracted.push({
+          name: file.name,
+          text: text
+        });
+
+        el('p', '✓ ' + file.name, documents);
       }
 
-      preview.value = text;
-preview.fileName = file.name;
-if (!preview.reviewButton) {
-  preview.reviewButton = el('button', 'Review Imported Job', p);
-  preview.reviewButton.type = 'button';
+      preview.value = extracted.map(d =>
+        'DOCUMENT: ' + d.name + '\n\n' + d.text
+      ).join('\n\n--------------------\n\n');
 
-  preview.reviewButton.onclick = async () => {
-    if (busy || preview.hidden || !preview.value.trim()) return;
-
-    try {
-    requireAdmin();
-    const imported = parseWorkOrder(preview.value, preview.fileName);
-    await editor(null, imported);
-} catch (error) {
-    fail(error);
-}
-  };
-}
       preview.hidden = false;
-      status.textContent = 'PDF extracted successfully. Review the information below.';
+      review.hidden = false;
+
+      status.textContent =
+        extracted.length +
+        ' PDF document(s) extracted successfully.';
+
     } catch (error) {
-      status.textContent = 'Unable to read the PDF.';
+      extracted = [];
+      review.hidden = true;
+      preview.hidden = true;
+      status.textContent =
+        'Import failed: ' + error.message;
     } finally {
       busy = false;
+      picker.disabled = false;
     }
   });
 }
+
 start().catch(e=>{login();fail(e)});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
