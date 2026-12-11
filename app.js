@@ -664,8 +664,10 @@ async function detail(id, section = 'overview') {
           [reordered[index], reordered[destination]] =
             [reordered[destination], reordered[index]];
 
-          await q(db.rpc('reorder_checklist', {
+          
+          await q(db.rpc('reorder_checklist_safe', {
             target_job: id,
+            expected_ids: ordered.map(item => item.id),
             ordered_ids: reordered
           }));
 
