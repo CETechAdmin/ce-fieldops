@@ -211,22 +211,149 @@ async function editor(j, imported = null) {
   const customer = field(p, 'Customer', 'text', values.customer);
   const address = field(p, 'Address', 'text', values.address);
   
+  
   let checklistInput = null;
 
-  if (imported && !j) {
-    heading(p, 'Proposed Technician Checklist');
+  if (!j) {
+    heading(p, imported
+      ? 'Proposed Technician Checklist'
+      : 'Technician Checklist');
 
-    el('p', 'Review, edit or remove suggested tasks before saving. Enter one task per line.', p);
+    el('p', 'Add, edit, remove or reorder tasks before saving the job.', p);
 
-    checklistInput = field(
-      p,
-      'Checklist tasks',
-      'textarea',
-(imported.checklist || []).join('\n')   
+    const phases = [
+      'General',
+      'Site Preparation',
+      'Cable Installation',
+      'Equipment Removal',
+      'Equipment Installation',
+      'Quality Control'
+    ];
+
+    const draft = (imported?.checklist || []).map(line => {
+      const separator = line.indexOf('|');
+
+      return {
+        phase: separator >= 0
+          ? line.slice(0, separator).trim()
+          : 'General',
+        task: separator >= 0
+          ? line.slice(separator + 1).trim()
+          : line.trim()
+      };
+    });
+
+    checklistInput = el('textarea', null, p);
+    checklistInput.hidden = true;
+    checklistInput.style.display = 'none';
+
+    const taskList = el('div', null, p);
+
+    function syncChecklist() {
+      checklistInput.value = draft
+        .filter(item => item.task.trim())
+        .map(item => item.phase + ' | ' + item.task.trim())
+        .join('\n');
+    }
+
+    function renderChecklist() {
+      taskList.replaceChildren();
+
+      let currentPhase = null;
+
+      draft.forEach((item, index) => {
+        if (item.phase !== currentPhase) {
+          const header = el('h3', item.phase, taskList);
+
+          header.style.cssText =
+            'background:#174d91;color:white;' +
+            'padding:10px 12px;border-radius:8px;' +
+            'margin:16px 0 8px;';
+
+          currentPhase = item.phase;
+        }
+
+        const row = el('article', null, taskList);
+
+        const description = field(
+          row, 'Task', 'text', item.task
+        );
+
+        description.oninput = () => {
+          item.task = description.value;
+          syncChecklist();
+        };
+
+        const phasePicker = select(
+          row, 'Installation phase', phases
+        );
+
+        phasePicker.value = item.phase;
+
+        phasePicker.onchange = () => {
+          item.phase = phasePicker.value;
+          renderChecklist();
+        };
+
+        const actions = el('div', null, row);
+
+        actions.style.cssText =
+          'display:flex;flex-wrap:wrap;gap:8px;';
+
+        function move(direction) {
+          const destination = index + direction;
+
+          if (destination < 0 ||
+              destination >= draft.length) return;
+
+          [draft[index], draft[destination]] =
+            [draft[destination], draft[index]];
+
+          renderChecklist();
+        }
+
+        const up = button(actions, '↑', () => move(-1));
+        up.disabled = index === 0;
+
+        const down = button(actions, '↓', () => move(1));
+        down.disabled = index === draft.length - 1;
+
+        danger(actions, 'Delete', () => {
+          draft.splice(index, 1);
+          renderChecklist();
+        });
+      });
+
+      if (!draft.length) {
+        el('p', 'No checklist tasks added.', taskList);
+      }
+
+      syncChecklist();
+    }
+
+    heading(p, 'Add Checklist Task');
+
+    const newPhase = select(
+      p, 'Installation phase', phases
     );
 
-    checklistInput.rows = 10;
+    const newTask = field(p, 'New task');
+
+    button(p, 'Add task', () => {
+      if (!newTask.value.trim()) return;
+
+      draft.push({
+        phase: newPhase.value,
+        task: newTask.value.trim()
+      });
+
+      newTask.value = '';
+      renderChecklist();
+    });
+
+    renderChecklist();
   }
+
 
 
  const scope = field(p, 'Scope of work', 'textarea', values.scope_of_work);
