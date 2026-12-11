@@ -285,34 +285,68 @@ async function editor(j, imported = null) {
 
       j = saved;
 
-      // Save approved technician checklist
+      
+      // Save approved phased technician checklist
       if (checklistInput) {
-        const tasks = [...new Set(
-          checklistInput.value
-            .split(/\r?\n/)
-            .map(task => task.trim())
-            .filter(Boolean)
-        )];
+        const tasks = checklistInput.value
+          .split(/\r?\n/)
+          .map(line => line.trim())
+          .filter(Boolean)
+          .map(line => {
+            const separator = line.indexOf('|');
+
+            return {
+              phase: separator >= 0
+                ? line.slice(0, separator).trim() || 'General'
+                : 'General',
+
+              task: separator >= 0
+                ? line.slice(separator + 1).trim()
+                : line
+            };
+          })
+          .filter(item => item.task);
 
         const existing = await q(
           db.from('job_checklists')
-            .select('task')
+            .select('task, phase, sort_order')
             .eq('job_id', j.id)
         );
 
-        const pending = tasks.filter(task =>
-          !existing.some(t => t.task === task)
+        let position = Math.max(
+          0, ...existing.map(t => t.sort_order || 0)
         );
 
+        const seen = new Set(existing.map(t =>
+          JSON.stringify([t.phase, t.task])
+        ));
+
+        const pending = [];
+
+        for (const item of tasks) {
+          const key = JSON.stringify([
+            item.phase, item.task
+          ]);
+
+          if (seen.has(key)) continue;
+
+          seen.add(key);
+
+          pending.push({
+            job_id: j.id,
+            task: item.task,
+            phase: item.phase,
+            sort_order: ++position
+          });
+        }
+
         if (pending.length) {
-          await q(db.from('job_checklists').insert(
-            pending.map(task => ({
-              job_id: j.id,
-              task: task
-            }))
-          ));
+          await q(
+            db.from('job_checklists').insert(pending)
+          );
         }
       }
+
 
       for (const [id, x] of checks) {
         const was = assigned.some(a => a.employee_id === id);
@@ -521,32 +555,223 @@ async function detail(id, section = 'overview') {
     return;
   }
 
+  
   if (section === 'checklist') {
-    heading(p, 'Checklist');
+    heading(p, 'Technician Checklist');
 
-    el('p', tasks.filter(t => t.completed).length +
-      ' of ' + tasks.length + ' tasks complete', p);
+    const ordered = [...tasks].sort((a, b) =>
+      (a.sort_order || Number.MAX_SAFE_INTEGER) -
+      (b.sort_order || Number.MAX_SAFE_INTEGER) ||
+      a.id.localeCompare(b.id)
+    );
 
-    for (const t of tasks) {
-      button(p, (t.completed ? '✓ ' : '○ ') + t.task, async () => {
-        await q(db.rpc('complete_task', {
-          target_task: t.id,
-          task_done: !t.completed
-        }));
+    const completed = tasks.filter(t => t.completed).length;
+    const percent = tasks.length
+      ? Math.round(completed / tasks.length * 100)
+      : 0;
 
-        await detail(id, 'checklist');
-      });
+    el('strong', percent + '% Checklist Complete', p);
+
+    const bar = el('progress', null, p);
+    bar.max = 100;
+    bar.value = percent;
+    bar.style.width = '100%';
+
+    el('p', completed + ' of ' + tasks.length +
+      ' tasks complete', p);
+
+    let currentPhase = null;
+
+    for (const t of ordered) {
+      const phase = t.phase || 'General';
+
+      if (phase !== currentPhase) {
+        const header = el('h3', phase, p);
+        header.style.cssText =
+          'background:#174d91;color:white;' +
+          'padding:10px 12px;border-radius:8px;' +
+          'margin:18px 0 6px;';
+
+        currentPhase = phase;
+      }
+
+      const row = el('label', null, p);
+
+      row.style.cssText =
+        'display:flex;align-items:center;gap:12px;' +
+        'padding:12px 6px;border-bottom:1px solid #dbe5f0;' +
+        'margin:0;cursor:pointer;';
+
+      const check = el('input', null, row);
+      check.type = 'checkbox';
+      check.checked = t.completed;
+      check.disabled = j.status === 'Completed';
+      check.style.cssText =
+        'width:22px;height:22px;flex-shrink:0;' +
+        'accent-color:#174d91;margin:0;';
+
+      const label = el('span', t.task, row);
+
+      if (t.completed) {
+        label.style.textDecoration = 'line-through';
+        label.style.color = '#64748b';
+      }
+
+      check.onchange = async () => {
+        check.disabled = true;
+
+        try {
+          await q(db.rpc('complete_task', {
+            target_task: t.id,
+            task_done: check.checked
+          }));
+
+          await detail(id, 'checklist');
+
+        } catch (error) {
+          check.checked = t.completed;
+          check.disabled = j.status === 'Completed';
+          fail(error);
+        }
+     
+      };
+
+      // Administrator task management
+      if (admin() && j.status !== 'Completed') {
+        const actions = el('div', null, p);
+
+        
+        actions.style.cssText =
+          'display:flex;flex-wrap:wrap;gap:8px;' +
+          'margin:4px 0 12px 34px;';
+
+        const index = ordered.findIndex(
+          item => item.id === t.id
+        );
+
+        async function moveTask(direction) {
+          requireAdmin();
+
+          const destination = index + direction;
+
+          if (destination < 0 ||
+              destination >= ordered.length) return;
+
+          const reordered = ordered.map(
+            item => item.id
+          );
+
+          [reordered[index], reordered[destination]] =
+            [reordered[destination], reordered[index]];
+
+          await q(db.rpc('reorder_checklist', {
+            target_job: id,
+            ordered_ids: reordered
+          }));
+
+          await detail(id, 'checklist');
+        }
+
+        const up = button(actions, '↑', () =>
+          moveTask(-1)
+        );
+
+        up.disabled = index === 0;
+        up.title = 'Move task up';
+        up.setAttribute('aria-label', 'Move task up');
+
+        const down = button(actions, '↓', () =>
+          moveTask(1)
+        );
+
+        down.disabled = index === ordered.length - 1;
+        down.title = 'Move task down';
+        down.setAttribute('aria-label', 'Move task down');
+
+
+        button(actions, 'Edit', async () => {
+          requireAdmin();
+
+          const revised = window.prompt(
+            'Edit checklist task:', t.task
+          );
+
+          if (revised === null || !revised.trim()) return;
+
+          if (revised.trim() === t.task) return;
+
+          if (t.completed) {
+            throw Error('Uncheck the completed task before editing.');
+          }
+
+          await q(db.from('job_checklists')
+            .update({ task: revised.trim() })
+            .eq('id', t.id)
+            .eq('job_id', id)
+            .eq('completed', false)
+            .select('id')
+            .single());
+
+          await detail(id, 'checklist');
+        });
+
+        danger(actions, 'Delete', async () => {
+          requireAdmin();
+
+          if (t.completed) {
+            throw Error('Completed tasks cannot be deleted.');
+          }
+
+          if (!window.confirm(
+            'Permanently delete this task?\n\n' + t.task
+          )) return;
+
+          await q(db.from('job_checklists')
+            .delete()
+            .eq('id', t.id)
+            .eq('job_id', id)
+            .eq('completed', false)
+            .select('id')
+            .single());
+
+          await detail(id, 'checklist');
+        });
+      }
     }
 
-    if (admin()) {
-      const t = field(p, 'New task');
+
+    if (!tasks.length) {
+      el('p', 'No checklist tasks assigned.', p);
+    }
+
+    if (admin() && j.status !== 'Completed') {
+      heading(p, 'Add Checklist Task');
+
+      const phase = select(p, 'Installation phase', [
+        'General',
+        'Site Preparation',
+        'Cable Installation',
+        'Equipment Removal',
+        'Equipment Installation',
+        'Quality Control'
+      ]);
+
+      const task = field(p, 'New task');
 
       button(p, 'Add task', async () => {
-        if (!t.value.trim()) return;
+        requireAdmin();
+
+        if (!task.value.trim()) return;
+
+        const position = Math.max(
+          0, ...tasks.map(t => t.sort_order || 0)
+        ) + 1;
 
         await q(db.from('job_checklists').insert({
           job_id: id,
-          task: t.value.trim()
+          task: task.value.trim(),
+          phase: phase.value,
+          sort_order: position
         }));
 
         await detail(id, 'checklist');
@@ -555,6 +780,7 @@ async function detail(id, section = 'overview') {
 
     return;
   }
+
 
   if (section === 'photos') {
     heading(p, 'Progress Photos');
@@ -1016,14 +1242,92 @@ function importWorkOrder() {
     }
 
 
-    // Generate proposed checklist from imported scope
-    imported.checklist = [...new Set(
-      (imported.scope_of_work || '')
-        .split(/\n+|(?<=[.!?])\s+/)
-        .map(task => task.replace(/^[-•]\s*/, '').trim())
-        .filter(task => task.length >= 10)
-        .filter(task => !/[$£€]|\b(price|rate|subtotal|cost|amount)\b/i.test(task))
-    )];
+  
+    // V8.2 - Generate phased technician checklist
+    const scopeText = imported.scope_of_work || '';
+    const proposedTasks = [];
+
+    function addTask(phase, task) {
+      const entry = phase + ' | ' + task;
+      if (!proposedTasks.includes(entry)) {
+        proposedTasks.push(entry);
+      }
+    }
+
+    // Phase 1 - Site Preparation
+    addTask('Site Preparation',
+      'Review approved scope of work');
+
+    addTask('Site Preparation',
+      'Confirm assigned installation responsibilities');
+
+    addTask('Site Preparation',
+      'Verify equipment locations and site requirements');
+
+    // Phase 2 - Cable Installation
+    if (/\b(cabling|cable|cat\s*6a?|drops|wiring)\b/i.test(scopeText)) {
+
+      if (/\b(pathways?|conduit|j-hooks?|supports?)\b/i.test(scopeText)) {
+        addTask('Cable Installation',
+          'Install required cable pathways and supports');
+      }
+
+      addTask('Cable Installation',
+        'Install specified cable runs');
+
+      addTask('Cable Installation',
+        'Terminate installed cabling');
+
+      addTask('Cable Installation',
+        'Label installed cabling');
+
+      addTask('Cable Installation',
+        'Test installed cabling');
+    }
+
+    // Phase 3 - Equipment Removal
+    if (/\b(remove|removal|decommission|demolish)\b/i.test(scopeText)) {
+      addTask('Equipment Removal',
+        'Remove existing equipment as assigned');
+    }
+
+    // Phase 4 - Equipment Installation
+    const equipment = [
+      [/\bcameras?\b/i, 'cameras'],
+      [/\b(card readers?|wall readers?)\b/i, 'card readers'],
+      [/\belectric strikes?\b/i, 'electric strikes'],
+      [/\b(maglocks?|magnetic locks?)\b/i, 'magnetic locks'],
+      [/\bcontrollers?\b/i, 'controllers'],
+      [/\bgateways?\b/i, 'gateways'],
+      [/\b(rf nodes?|bluenet nodes?)\b/i, 'RF nodes'],
+      [/\bpower suppl(?:y|ies)\b/i, 'power supplies'],
+      [/\baccess points?\b/i, 'wireless access points'],
+      [/\bpatch panels?\b/i, 'patch panels'],
+      [/\bspeakers?\b/i, 'speakers']
+    ];
+
+    for (const [pattern, name] of equipment) {
+      if (pattern.test(scopeText)) {
+        addTask('Equipment Installation',
+          'Confirm and complete assigned installation of ' + name);
+      }
+    }
+
+    // Phase 5 - Quality Control
+    addTask('Quality Control',
+      'Verify completed assigned work');
+
+    addTask('Quality Control',
+      'Upload required installation photos');
+
+    addTask('Quality Control',
+      'Document outstanding issues');
+
+    addTask('Quality Control',
+      'Submit completed work for QC review');
+
+    imported.checklist = proposedTasks;
+ 
 
     await editor(null, imported);
   });
