@@ -932,6 +932,42 @@ function importWorkOrder() {
       primary.name
     );
 
+    // Find site address in supporting documents
+    if (!imported.address && imported.job_name) {
+      const site = imported.job_name.trim().toLowerCase();
+      const candidates = new Set();
+
+      for (const doc of extracted) {
+        const text = doc.text.replace(/\s+/g, ' ');
+        const lower = text.toLowerCase();
+        let position = lower.indexOf(site);
+
+        while (position !== -1) {
+          const nearby = text.slice(
+            position + site.length,
+            position + site.length + 180
+          );
+
+          const match = nearby.match(
+            /\b(\d{1,6}\s+[A-Za-z0-9 .'-]+?\s+(?:Street|St|Road|Rd|Avenue|Ave|Drive|Dr|Lane|Ln|Boulevard|Blvd|Way|Pike)\.?)\s*,?\s+([A-Za-z .'-]+,\s*[A-Z]{2}\s+\d{5})\b/i
+          );
+
+          if (match) {
+            candidates.add(match[1] + ', ' + match[2]);
+          }
+
+          position = lower.indexOf(
+            site, position + site.length
+          );
+        }
+      }
+
+      if (candidates.size === 1) {
+        imported.address = [...candidates][0];
+      }
+    }
+
+
     await editor(null, imported);
   });
 
