@@ -379,6 +379,10 @@ async function editor(j, imported = null) {
   }
 
   let saving = false;
+  const attachmentAttempts = new WeakMap();
+  let retainedFiles = null;
+  files.addEventListener('change', () => { retainedFiles = null; });
+  const originallyNew = !j;
 
   button(p, 'Save job', async () => {
     requireAdmin();
@@ -389,12 +393,15 @@ async function editor(j, imported = null) {
       throw Error('Job number and name required');
     }
 
-    if (imported && !j &&
+    if (imported && originallyNew &&
         !window.confirm('Confirm that all job information and selected attachments are approved for technician access.')) {
       return;
     }
 
     saving = true;
+    const selectedFiles = retainedFiles || (retainedFiles = Array.from(files.files));
+    files.disabled = true;
+    let stage = 'job information';
 
     try {
       const data = {
@@ -413,6 +420,7 @@ async function editor(j, imported = null) {
       j = saved;
 
       
+      stage = 'checklist';
       // Save approved phased technician checklist
       if (checklistInput) {
         const tasks = checklistInput.value
@@ -475,9 +483,22 @@ async function editor(j, imported = null) {
       }
 
 
-      for (const f of files.files) {
-        await upload(j.id, f, false);
+      stage = 'document uploads';
+      for (const f of selectedFiles) {
+        let attempt = attachmentAttempts.get(f);
+        if (!attempt) {
+          const documentId = crypto.randomUUID();
+          attempt = {
+            id: documentId,
+            path: j.id + '/' + documentId + '-' +
+              f.name.replace(/[^a-zA-Z0-9._-]/g, '_')
+          };
+          attachmentAttempts.set(f, attempt);
+        }
+        await uploadJobDocumentRetrySafe(j.id, f, attempt);
       }
+
+      stage = 'technician assignments';
 
       for (const [id, x] of checks) {
         const was = assigned.some(a => a.employee_id === id);
@@ -500,13 +521,51 @@ async function editor(j, imported = null) {
       }
 
 
+      stage = 'job display';
       await detail(j.id);
 
+    } catch (error) {
+      throw Error('Save could not be confirmed during ' + stage +
+        '. Some changes may already be saved. ' +
+        (j ? 'Keep this editor open and retain the same selected files when retrying. ' :
+          'Check Manage Jobs for the job number before trying to create it again. ') +
+        (error.message || String(error)));
     } finally {
+      files.disabled = false;
       saving = false;
     }
   });
 }
+// Retry the same document using a stable ID and storage path within this editor.
+async function uploadJobDocumentRetrySafe(jobId, file, attempt) {
+  requireAdmin();
+  const existing = await q(db.from('job_documents')
+    .select('id,file_path').eq('id', attempt.id)
+    .eq('job_id', jobId).maybeSingle());
+  if (existing) {
+    if (existing.file_path !== attempt.path) {
+      throw Error('Document changed. Review the job before retrying.');
+    }
+    return;
+  }
+  await q(db.storage.from('job-documents')
+    .upload(attempt.path, file, {upsert: true}));
+  await q(db.from('job_documents').upsert({
+    id: attempt.id,
+    job_id: jobId,
+    uploaded_by: user.id,
+    file_path: attempt.path,
+    file_name: file.name,
+    document_type: file.type || 'document'
+  }, {onConflict: 'id', ignoreDuplicates: true}));
+  const confirmed = await q(db.from('job_documents')
+    .select('id,file_path').eq('id', attempt.id)
+    .eq('job_id', jobId).single());
+  if (confirmed.file_path !== attempt.path) {
+    throw Error('Document confirmation failed. Review the job before retrying.');
+  }
+}
+
 async function upload(id,f,photo,category,notes){const bucket=photo?'job-photos':'job-documents',path=id+'/'+crypto.randomUUID()+'-'+f.name.replace(/[^a-zA-Z0-9._-]/g,'_');await q(db.storage.from(bucket).upload(path,f));try{await q(db.from(photo?'job_photos':'job_documents').insert(photo?{job_id:id,uploaded_by:user.id,file_path:path,category,notes,review_status:'Pending'}:{job_id:id,uploaded_by:user.id,file_path:path,file_name:f.name,document_type:f.type||'document'}))}catch(e){throw Error('File uploaded but metadata failed: '+e.message+'; administrator may need to remove orphan file.')}}
 
 function requireAdmin(){if(!admin()||!profile.active||profile.must_change_password)throw Error('Administrator access required.');}
