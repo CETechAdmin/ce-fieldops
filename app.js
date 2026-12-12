@@ -475,6 +475,10 @@ async function editor(j, imported = null) {
       }
 
 
+      for (const f of files.files) {
+        await upload(j.id, f, false);
+      }
+
       for (const [id, x] of checks) {
         const was = assigned.some(a => a.employee_id === id);
 
@@ -495,9 +499,6 @@ async function editor(j, imported = null) {
         }
       }
 
-      for (const f of files.files) {
-        await upload(j.id, f, false);
-      }
 
       await detail(j.id);
 
