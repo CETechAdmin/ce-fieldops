@@ -299,6 +299,14 @@ nav {
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="app.js?v=5"></script>
+ <script>
+  window.loadPDFJS = async function () {
+    const pdfjs = await import("./pdfjs/pdf.mjs");
+    pdfjs.GlobalWorkerOptions.workerSrc =
+      "./pdfjs/pdf.worker.mjs";
+    return pdfjs;
+  };
+</script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
