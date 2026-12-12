@@ -1264,6 +1264,7 @@ if (!result.scope_of_work) {
 
   return result;
 }
+
 async function extractPDFText(file) {
   if (!file || !/\.pdf$/i.test(file.name)) {
     throw new Error('Please select a PDF file.');
@@ -1271,11 +1272,12 @@ async function extractPDFText(file) {
 
   const pdfjs = await window.loadPDFJS();
   const data = await file.arrayBuffer();
- const loadingTask = pdfjs.getDocument({ data });
-const pdf = await loadingTask.promise;
-  const pages = [];
+  const loadingTask = pdfjs.getDocument({ data });
 
   try {
+    const pdf = await loadingTask.promise;
+    const pages = [];
+
     for (let i = 1; i <= pdf.numPages; i++) {
       const page = await pdf.getPage(i);
       const content = await page.getTextContent();
@@ -1289,10 +1291,17 @@ const pdf = await loadingTask.promise;
     }
 
     return pages.join('\n\n').trim();
+
   } finally {
-   await loadingTask.destroy();
+    try {
+      await loadingTask.destroy();
+    } catch (cleanupError) {
+      console.warn('PDF cleanup failed:', cleanupError);
+    }
   }
 }
+
+
 
 function importWorkOrder() {
   requireAdmin();
