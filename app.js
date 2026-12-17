@@ -1135,19 +1135,7 @@ async function detail(id, section = 'overview') {
         '\n' + c.comment, p);
     }
 
-    const c = field(p, 'Add comment', 'textarea');
-
-    button(p, 'Post comment', async () => {
-      if (!c.value.trim()) return;
-
-      await q(db.from('job_comments').insert({
-        job_id: id,
-        employee_id: user.id,
-        comment: c.value.trim()
-      }));
-
-      await detail(id, 'comments');
-    });
+    jobCommentEditor(p, id, user.id);
 
     return;
   }
@@ -1605,3 +1593,65 @@ function importWorkOrder() {
 
 start().catch(e=>{login();fail(e)});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
+function jobCommentEditor(p, id, owner) {
+  const key = 'fieldops:comment:v1:' + owner + ':' + id;
+  const box = field(p, 'Add comment', 'textarea');
+  const status = el('small', '', p);
+  status.style.display = 'block';
+  const warning = 'Draft storage unavailable. Copy your note before leaving.';
+  let saved = null, ready = true;
+  try {
+    saved = localStorage.getItem(key);
+    box.value = saved || '';
+    status.textContent = saved === null
+      ? 'Drafts save on this device until posted or erased.'
+      : 'Draft restored from this device. Not posted.';
+  } catch {
+    ready = false;
+    status.textContent = warning;
+  }
+
+  function save() {
+    if (!ready || user?.id !== owner) return;
+    try {
+      if (localStorage.getItem(key) !== saved) {
+        status.textContent = 'Draft changed in another window. Copy your text before reopening this job.';
+        return;
+      }
+      const value = box.value || null;
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+      saved = value;
+      status.textContent = value === null ? 'Draft cleared.' : 'Draft saved on this device. Not posted.';
+    } catch {
+      status.textContent = warning;
+    }
+  }
+  box.oninput = save;
+
+  button(p, 'Post comment', async () => {
+    const text = box.value;
+    if (!text.trim() || user?.id !== owner) return;
+    box.readOnly = true;
+    try {
+      await q(db.from('job_comments').insert({
+        job_id: id, employee_id: owner, comment: text.trim()
+      }));
+    } finally {
+      box.readOnly = false;
+    }
+    let cleanupFailed = false;
+    try {
+      if (saved === text && localStorage.getItem(key) === text) {
+        localStorage.removeItem(key);
+        saved = null;
+      }
+    } catch { cleanupFailed = true; }
+    box.value = '';
+    status.textContent = 'Comment posted.';
+    if (!p.isConnected || user?.id !== owner) return;
+    try { await detail(id, 'comments'); }
+    catch { msg('Comment posted. Reopen the job to refresh comments.'); return; }
+    if (cleanupFailed) msg('Comment posted. An old draft may still appear on this device.');
+  });
+}
