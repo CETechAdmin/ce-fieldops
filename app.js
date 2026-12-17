@@ -1,3 +1,64 @@
+function fieldOpsScope(documents) {
+  const groups = [[],[],[],[],[]], notes = new Set(), warnings = new Set();
+  let drops=0, cameras=0;
+  const blocked = /[$€£]|\b(?:hours?|hrs?|labor|price\w*|pricing|costs?|rates?|amount|subtotal|total|tax|USD|discount|markup|margin|quote)\b|\d+\.\d{2}\b/i;
+  const sources=documents.filter(d=>/^\s*Add\s*:/im.test(d.text));
+  if(sources.length && sources.length<documents.length) warnings.add('Checklist uses documents with Add sections. Review other attachments separately.');
+  for(const {text} of sources.length?sources:documents){
+    let location='', active=false, previous='';
+    const rows=text.replace(/\r/g,'').replace(/[•▪]/g,'\n• ').split('\n').map(s=>s.trim().replace(/\s+/g,' ')).filter(Boolean);
+    for(let line of rows){
+      if (/^Scope of Work$|^.*\b\d{5}\b.*\d{3}[-. ]\d{3}[-. ]\d{4}/i.test(line)) continue;
+      if (/^(?:MDF|IDF\s*\d+)\b/i.test(line) && !/[|]/.test(line) && line.length<90 && !blocked.test(line)){
+        location=line.replace(/\s*[-–—]\s*/,' – '); active=false; previous='';continue;
+      }
+      if (/^(Notes|Assumptions|Accepted by|Use Existing|Services|Subtotal|Total)\s*[:\b]?/i.test(line)){ active=false;previous='';continue; }
+      if (/^Remove Existing\s*:/i.test(line)){
+        active=false;previous='';
+        const old=line.split(':').slice(1).join(':').trim();
+        if(old&&!/^N\/?A$/i.test(old)&&!blocked.test(old)) groups[2].push('Equipment Removal | Remove '+old);
+        continue;
+      }
+      if (/^(Add|Installation of)\s*:/i.test(line)){
+        active=true;previous='';line=line.replace(/^[^:]+:\s*/,'').trim();if(!line)continue;
+      }
+      if(!active)continue;
+      line=line.replace(/^[•*-]\s*/,'');
+      if(blocked.test(line)){previous='';continue;}
+      if(/scissor lift|FortiCare/i.test(line)){notes.add(line);continue;}
+      if(!/^\(\s*\d+[^)]*\)\s*\S/.test(line)){
+        if(previous && /^(?:wall penetrations|connectors|hangers|and |including |with )/i.test(line)) previous[previous.length-1]+=' '+line;
+        else if(/^(install|remove|mount|connect|replace|provide|terminate|pull|test)\b/i.test(line)) groups[4].push('General | '+line);
+        else warnings.add('Check unparsed lines against the original scope.');
+        continue;
+      }
+      const count=Number(line.match(/\d+/)[0]);
+      const path=/J-hooks?|wall penetrations|EMT conduit/i.test(line);
+      const cable=/patch panel|CAT\s*6|keystone|patch cable/i.test(line);
+      const camera=/\bdome cameras?\b/i.test(line);
+      if(camera)cameras+=count;
+      if(/CAT\s*6.*\bdrops?\b/i.test(line))drops+=count;
+      const shared=camera||/outdoor cameras?|recorder|Coram|hard drives?/i.test(line);
+      const engineer = /system engineer will install the recorder and Coram equipment and mount, connect and verify each camera/i.test(text.replace(/\s+/g,' '));
+      const label=path?'Pathways':engineer&&(camera||/recorder|Coram server/i.test(line))?'System Engineer':shared?'':location;
+      const action=camera&&/mount,?\s+connect and verify each camera/i.test(text.replace(/\s+/g," "))?'Mount, connect and verify':/licenses/i.test(line)?'Apply':path&&!/EMT/i.test(line)&&/wall penetrations/i.test(line)?'Complete':'Install';
+      previous=groups[path?0:cable?1:3];
+      previous.push((path||cable?'Cable Installation':'Equipment Installation')+' | '+(label?label+' — ':'')+action+' '+line);
+    }
+    for(const sentence of text.replace(/\s+/g,' ').split(/(?<=\.)\s+/)){
+      if(/county will be responsible for dedicated power|recycled per request/i.test(sentence)&&!blocked.test(sentence))notes.add(sentence);
+    }
+    if(/system engineer/i.test(text))warnings.add('Confirm system engineer assignments before publishing.');
+  }
+  if(drops&&cameras&&drops!==cameras)warnings.add(drops+' CAT6 drops and '+cameras+' dome cameras. Confirm the difference.');
+  const checklist=groups.flat();
+  if(!checklist.length)warnings.add('No supported scope items found. Enter tasks manually before saving.');
+  if(new Set(checklist).size!==checklist.length)warnings.add('Repeated items detected. Check for duplicate documents.');
+  return {checklist,notes:[...notes],warnings:[...warnings]};
+}
+
+
+
 
 const db=supabase.createClient('https://bpkylkepfedooozlmhmn.supabase.co','sb_publishable_4WiiJRNszkNdiv67dfobuA_Nyei9wEf');
 
@@ -247,6 +308,7 @@ async function editor(j, imported = null) {
     checklistInput.hidden = true;
     checklistInput.style.display = 'none';
 
+    for(const message of imported?.reviewWarnings || []) el('p','Admin review — '+message,p);
     const taskList = el('div', null, p);
 
     function syncChecklist() {
@@ -1443,92 +1505,10 @@ function importWorkOrder() {
 
 
   
-    // V8.2 - Generate phased technician checklist
-    const scopeText = imported.scope_of_work || '';
-    const proposedTasks = [];
-
-    function addTask(phase, task) {
-      const entry = phase + ' | ' + task;
-      if (!proposedTasks.includes(entry)) {
-        proposedTasks.push(entry);
-      }
-    }
-
-    // Phase 1 - Site Preparation
-    addTask('Site Preparation',
-      'Review approved scope of work');
-
-    addTask('Site Preparation',
-      'Confirm assigned installation responsibilities');
-
-    addTask('Site Preparation',
-      'Verify equipment locations and site requirements');
-
-    // Phase 2 - Cable Installation
-    if (/\b(cabling|cable|cat\s*6a?|drops|wiring)\b/i.test(scopeText)) {
-
-      if (/\b(pathways?|conduit|j-hooks?|supports?)\b/i.test(scopeText)) {
-        addTask('Cable Installation',
-          'Install required cable pathways and supports');
-      }
-
-      addTask('Cable Installation',
-        'Install specified cable runs');
-
-      addTask('Cable Installation',
-        'Terminate installed cabling');
-
-      addTask('Cable Installation',
-        'Label installed cabling');
-
-      addTask('Cable Installation',
-        'Test installed cabling');
-    }
-
-    // Phase 3 - Equipment Removal
-    if (/\b(remove|removal|decommission|demolish)\b/i.test(scopeText)) {
-      addTask('Equipment Removal',
-        'Remove existing equipment as assigned');
-    }
-
-    // Phase 4 - Equipment Installation
-    const equipment = [
-      [/\bcameras?\b/i, 'cameras'],
-      [/\b(card readers?|wall readers?)\b/i, 'card readers'],
-      [/\belectric strikes?\b/i, 'electric strikes'],
-      [/\b(maglocks?|magnetic locks?)\b/i, 'magnetic locks'],
-      [/\bcontrollers?\b/i, 'controllers'],
-      [/\bgateways?\b/i, 'gateways'],
-      [/\b(rf nodes?|bluenet nodes?)\b/i, 'RF nodes'],
-      [/\bpower suppl(?:y|ies)\b/i, 'power supplies'],
-      [/\baccess points?\b/i, 'wireless access points'],
-      [/\bpatch panels?\b/i, 'patch panels'],
-      [/\bspeakers?\b/i, 'speakers']
-    ];
-
-    for (const [pattern, name] of equipment) {
-      if (pattern.test(scopeText)) {
-        addTask('Equipment Installation',
-          'Confirm and complete assigned installation of ' + name);
-      }
-    }
-
-    // Phase 5 - Quality Control
-    addTask('Quality Control',
-      'Verify completed assigned work');
-
-    addTask('Quality Control',
-      'Upload required installation photos');
-
-    addTask('Quality Control',
-      'Document outstanding issues');
-
-    addTask('Quality Control',
-      'Submit completed work for QC review');
-
-    imported.checklist = proposedTasks;
- 
-
+    const proposal=fieldOpsScope(extracted);
+    imported.checklist=proposal.checklist;
+    imported.reviewWarnings=proposal.warnings;
+    if(proposal.notes.length) imported.scope_of_work=[imported.scope_of_work,'Special instructions',...proposal.notes].filter(Boolean).join('\n');
     await editor(null, imported);
   });
 
