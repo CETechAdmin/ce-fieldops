@@ -84,7 +84,7 @@ function passwordScreen(required){
 }
 function login(){const p=panel();heading(p,'Employee sign in');const email=field(p,'Email','email'),pw=field(p,'Password','password');button(p,'Sign in',async()=>{await q(db.auth.signInWithPassword({email:email.value.trim(),password:pw.value}));await start()})}
 async function home(){
-  const jobs=await q(db.from('jobs').select('*').order('created_at',{ascending:false}));
+  const jobs=await q(db.from('jobs').select('*').is('deleted_at',null).order('created_at',{ascending:false}));
 
   const p=panel();
 
@@ -163,6 +163,7 @@ function jobList(title,jobs){
   const p=panel();
   button(p,'← Dashboard',home);
   heading(p,title);
+  if(title==='All Jobs') button(p,'Deleted Jobs',deletedJobs);
   el('p',jobs.length+' jobs',p);
   renderJobCards(p,jobs);
 }
@@ -476,7 +477,7 @@ async function editor(j, imported = null) {
       };
 
       const saved = await q(j
-        ? db.from('jobs').update(data).eq('id', j.id).select().single()
+        ? db.from('jobs').update(data).eq('id', j.id).is('deleted_at',null).select().single()
         : db.from('jobs').insert(data).select().single());
 
       j = saved;
@@ -653,7 +654,7 @@ function danger(p,t,f){const b=button(p,t,f);b.className='danger';return b;}
 
 async function openFile(bucket,path){const r=await q(db.storage.from(bucket).createSignedUrl(path,120));location.href=r.signedUrl}
 async function detail(id, section = 'overview') {
-  const j = await q(db.from('jobs').select('*').eq('id', id).single());
+  const j = await q(db.from('jobs').select('*').eq('id', id).is('deleted_at',null).single());
 
   const [docs, photos, tasks, comments] = await Promise.all(
     ['job_documents', 'job_photos', 'job_checklists', 'job_comments']
@@ -749,6 +750,9 @@ async function detail(id, section = 'overview') {
 
         await detail(id);
       });
+      const actions = el('article',null,p);
+      heading(actions,'Administrator actions');
+      danger(actions,'Delete job',()=>changeJobVisibility(j,false));
     }
 
     return;
@@ -1654,4 +1658,40 @@ function jobCommentEditor(p, id, owner) {
     catch { msg('Comment posted. Reopen the job to refresh comments.'); return; }
     if (cleanupFailed) msg('Comment posted. An old draft may still appear on this device.');
   });
+}
+
+async function deletedJobs() {
+  requireAdmin();
+  const jobs = await q(db.from('jobs')
+    .select('id,job_number,job_name,status,deleted_at')
+    .not('deleted_at','is',null).order('deleted_at',{ascending:false}));
+  requireAdmin();
+  const p = panel();
+  button(p,'Dashboard',home);
+  heading(p,'Deleted Jobs');
+  el('p',jobs.length ? 'Restoring a job returns it to its previous status and crew.' : 'No deleted jobs.',p);
+  for (const j of jobs) {
+    const card = el('article',null,p);
+    heading(card,j.job_number+' - '+j.job_name);
+    el('p',j.status+' | Deleted '+new Date(j.deleted_at).toLocaleString(),card);
+    button(card,'Restore job',()=>changeJobVisibility(j,true));
+  }
+}
+
+async function changeJobVisibility(j,restore) {
+  requireAdmin();
+  const title = j.job_number+' - '+j.job_name;
+  const prompt = restore
+    ? 'Restore '+title+'? Previously assigned technicians will regain access.'
+    : 'Move '+title+' to Deleted Jobs? This hides the job from the crew and removes it from dashboard counts. Administrators can restore it with its files, comments, tasks and assignments.';
+  if (!window.confirm(prompt)) return;
+  requireAdmin();
+  const patch = restore ? {deleted_at:null,deleted_by:null}
+    : {deleted_at:new Date().toISOString(),deleted_by:user.id};
+  let req = db.from('jobs').update(patch).eq('id',j.id).eq('job_number',j.job_number).eq('job_name',j.job_name);
+  req = restore ? req.eq('deleted_at',j.deleted_at) : req.is('deleted_at',null);
+  const changed = await q(req.select('id').maybeSingle());
+  if (!changed) throw Error('Job changed or access denied. Refresh and check the job before retrying.');
+  await home();
+  msg(title+(restore?' restored.':' moved to Deleted Jobs.'));
 }
