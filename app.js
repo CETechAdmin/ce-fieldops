@@ -129,7 +129,7 @@ async function home(){
     tile('👥','Manage Employees',crew);
     tile('📋','QC Review',()=>jobList('Pending QC',jobs.filter(j=>j.status==='Pending Review')));
     tile('✓','Completed Jobs',()=>jobList('Completed Jobs',jobs.filter(j=>j.status==='Completed')));
-    tile('📊','Reports',null);
+    tile('\u{1F4CA}','Reports',reports);
     tile('⚙','Settings',()=>passwordScreen(false));
 
   }else{
@@ -746,10 +746,11 @@ async function detail(id, section = 'overview') {
       button(p, 'Approve / complete job', async () => {
         await q(db.from('jobs')
           .update({ status: 'Completed', progress: 100 })
-          .eq('id', id));
-
-        await detail(id);
+          .eq('id', id).is('deleted_at',null).select('id').single());
+        try { await jobReport(id,'completion'); }
+        catch (e) { await detail(id); msg('Job completed. Reopen Reports to retry. '+e.message); }
       });
+      button(p,j.status==='Completed'?'Completion report':'Progress report',()=>jobReport(id,j.status==='Completed'?'completion':'progress'));
       const actions = el('article',null,p);
       heading(actions,'Administrator actions');
       danger(actions,'Delete job',()=>changeJobVisibility(j,false));
@@ -1694,4 +1695,346 @@ async function changeJobVisibility(j,restore) {
   if (!changed) throw Error('Job changed or access denied. Refresh and check the job before retrying.');
   await home();
   msg(title+(restore?' restored.':' moved to Deleted Jobs.'));
+}
+
+const reportTypes = {
+  completion: ['Job Completion Reports','Completed jobs, crew, checklist, notes and photos'],
+  progress: ['Job Progress Reports','Reported progress and work still open'],
+  qc: ['Quality Control Reports','Photo reviews, rejected items and outstanding tasks'],
+  archive: ['Download Job Archive','PDF, job records and all saved attachments in a ZIP']
+};
+function reportGuard(owner) {
+  requireAdmin();
+  if (owner !== user.id) throw Error('Account changed. Reopen Reports.');
+}
+function reports() {
+  requireAdmin();
+  const p=panel();
+  button(p,'Dashboard',home).className='secondary';
+  heading(p,'Reports');
+  const grid=el('div',null,p);
+  grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px';
+  for (const [mode,[title,desc]] of Object.entries(reportTypes)) {
+    const b=button(grid,null,()=>reportList(mode));
+    b.style.cssText='background:#f1f6ff;color:#153456;border:1px solid #cddff8;text-align:left;padding:18px;margin:0';
+    el('strong',title,b).style.color='#124fab';
+    el('small',desc,b).style.cssText='display:block;margin-top:8px;line-height:1.5';
+  }
+  el('p','Administrator use only. Reports reflect the latest saved records. Check for internal notes before sharing.',p);
+}
+async function reportRows(table,build) {
+  const all=[];
+  for(let i=0;;i+=500){
+    const batch=await q(build(db.from(table)).order('id').range(i,i+499));
+    all.push(...batch);
+    if(batch.length<500)return all;
+  }
+}
+async function reportList(mode) {
+  requireAdmin();
+  const owner=user.id;
+  const jobs=await reportRows('jobs',t=>t.select('id,job_name,job_number,customer,status,progress,created_at').is('deleted_at',null));
+  reportGuard(owner);
+  const p=panel();
+  button(p,'Reports',reports).className='secondary';
+  heading(p,reportTypes[mode][0]);
+  const search=field(p,'Search by job number, name or customer','search');
+  const list=el('div',null,p);
+  jobs.sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
+  function render(){
+    list.replaceChildren();
+    const matches=jobs.filter(j=>(mode!=='completion'||j.status==='Completed')&&
+      [j.job_number,j.job_name,j.customer].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()));
+    el('small',matches.length+' matching jobs',list);
+    for(const job of matches){
+      const a=el('article',null,list);
+      heading(a,job.job_number+' - '+job.job_name);
+      el('p',[job.customer,job.status,job.progress+'%'].filter(Boolean).join('  |  '),a);
+      button(a,mode==='archive'?'Review archive':'View report',()=>jobReport(job.id,mode));
+    }
+  }
+  search.oninput=render;render();
+}
+function reportDate(v){
+  if(!v)return 'Not recorded';
+  if(/^\d{4}-\d\d-\d\d$/.test(v))return v;
+  return new Date(v).toLocaleString('en-US',{timeZone:'America/New_York',timeZoneName:'short'});
+}
+async function reportData(id,owner) {
+  reportGuard(owner);
+  const job=await q(db.from('jobs').select('*').eq('id',id).is('deleted_at',null).single());
+  const [crew,tasks,comments,photos,docs,employees]=await Promise.all([
+    ...['job_assignments','job_checklists','job_comments','job_photos','job_documents'].map(t=>
+      t==='job_assignments'?q(db.from(t).select('employee_id').eq('job_id',id)):
+      reportRows(t,x=>x.select('*').eq('job_id',id))),
+    reportRows('employees',x=>x.select('id,full_name'))
+  ]);
+  reportGuard(owner);
+  const names=new Map(employees.map(e=>[e.id,e.full_name]));
+  const name=uid=>names.get(uid)||'Name unavailable';
+  tasks.sort((a,b)=>a.sort_order-b.sort_order);
+  for(const set of [comments,photos,docs])set.sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)));
+  return {job,crew:crew.map(x=>name(x.employee_id)),tasks,comments,photos,docs,name,generated:new Date().toISOString()};
+}
+function reportLines(d,mode) {
+  const {job:j,crew,tasks,comments,photos,docs,name}=d;
+  const lines=[],title=t=>lines.push(['title',t]),line=t=>lines.push(['line',String(t)]);
+  const done=tasks.filter(t=>t.completed).length;
+  const approved=photos.filter(p=>p.review_status==='Approved').length;
+  const rejected=photos.filter(p=>p.review_status==='Rejected').length;
+  const full=mode==='completion'||mode==='archive';
+  title(j.job_number+' - '+j.job_name);
+  line([j.customer,j.address].filter(Boolean).join(' | ')||'Site details not recorded');
+  line('Crew: '+(crew.join(', ')||'Unassigned'));
+  line('Created: '+reportDate(j.created_at)+'   |   Due: '+(j.due_date||'Not set'));
+  if(j.status==='Completed')line('Completed: '+reportDate(j.completed_at));
+  title('Work summary');
+  line(j.status+'   |   Reported progress: '+j.progress+'%   |   Checklist: '+done+' of '+tasks.length+' complete');
+  line('Photos: '+approved+' approved, '+rejected+' rejected, '+(photos.length-approved-rejected)+' awaiting review');
+  if(done<tasks.length||approved<photos.length)line('Follow-up: '+(tasks.length-done)+' open tasks and '+(photos.length-approved)+' photos without approval.');
+  if(mode!=='qc'){title('Scope of work');line(j.scope_of_work||'No scope recorded.');}
+  title(mode==='qc'?'Outstanding tasks':'Installation checklist');
+  let phase=null;
+  const shown=tasks.filter(t=>mode!=='qc'||!t.completed);
+  if(!shown.length)line(tasks.length?'No outstanding tasks.':'No checklist recorded.');
+  for(const t of shown){
+    if(phase!==t.phase){phase=t.phase;lines.push(['label',phase||'General']);}
+    line((t.completed?'[Done] ':'[Open] ')+t.task+(t.completed&&t.completed_by?' - '+name(t.completed_by):'')+(t.completed_at?' | '+reportDate(t.completed_at):''));
+  }
+  title('Job comments');
+  if(!comments.length)line('No posted comments.');
+  for(const c of comments){lines.push(['label',name(c.employee_id)+' | '+reportDate(c.created_at)]);line(c.comment);}
+  if(full){title('Attached documents');if(!docs.length)line('No documents attached.');docs.forEach((f,i)=>line((i+1)+'. '+f.file_name));}
+  if(mode!=='progress'){
+    title('Photo review');
+    if(!photos.length)line('No photos attached.');
+    photos.forEach((ph,i)=>{
+      lines.push(['label','Photo '+(i+1)+' | '+(ph.category||'General')+' | '+(ph.review_status||'Pending')]);
+      line(name(ph.uploaded_by)+' | '+reportDate(ph.created_at));
+      if(ph.notes)line(ph.notes);
+      if(ph.review_notes)line('Reviewer: '+ph.review_notes);
+      lines.push(['photo',i]);
+    });
+  }
+  return lines;
+}
+function reportFile(d,row,photo,owner){
+  reportGuard(owner);
+  if(!row.file_path?.startsWith(d.job.id+'/')||row.file_path.split('/').includes('..'))throw Error('Attachment is outside the selected job.');
+  return q(db.storage.from(photo?'job-photos':'job-documents').download(row.file_path));
+}
+function reportTitle(mode,j){
+  if(mode==='archive')mode=j.status==='Completed'?'completion':'progress';
+  return ({completion:'Job completion',progress:'Job progress',qc:'Quality control'})[mode]+' report';
+}
+function reportSafe(s){
+  return String(s||'file').replace(/[^a-zA-Z0-9._-]+/g,'_').replace(/^\.+/,'').slice(-145)||'file';
+}
+function reportDownload(blob,file){
+  const url=URL.createObjectURL(blob),a=document.createElement('a');
+  a.href=url;a.download=file;document.body.append(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),120000);
+}
+async function jobReport(id,mode){
+  requireAdmin();
+  const owner=user.id,d=await reportData(id,owner),j=d.job;
+  if(mode==='completion'&&j.status!=='Completed')throw Error('Job is no longer completed.');
+  const p=panel(),lines=reportLines(d,mode);
+  button(p,'Reports',reports).className='secondary';
+  button(p,'Open job',()=>detail(id)).className='secondary';
+  el('h2',mode==='archive'?'Job archive':reportTitle(mode,j),p);
+  el('small','C&E FieldOps  |  '+reportDate(d.generated)+'  |  Internal use',p);
+  const info=el('p',d.docs.length+' attached documents and '+d.photos.length+' photos. Only files saved in FieldOps can be archived.',p);
+  const actions=el('div',null,p);
+  const pdf=button(actions,'Download PDF',()=>exportJob(false));
+  const zip=button(actions,'Download ZIP',()=>exportJob(true));
+  const status=el('p','',p);status.setAttribute('role','status');
+  async function exportJob(archive){
+    reportGuard(owner);pdf.disabled=zip.disabled=true;
+    try{
+      const fresh=await reportData(id,owner);
+      const type=archive?'archive':mode;
+      const title=reportTitle(type,fresh.job);
+      const file='CE-'+reportSafe(fresh.job.job_number)+'-'+title.replaceAll(' ','-');
+      const files=[],cache=new Map();
+      let bytes=0;
+      const load=async i=>{
+        if(cache.has(i))return cache.get(i);
+        const blob=await reportFile(fresh,fresh.photos[i],true,owner);
+        if(archive)cache.set(i,blob);
+        return blob;
+      };
+      if(archive){
+        for(const [isPhoto,set] of [[false,fresh.docs],[true,fresh.photos]]){
+          for(const [i,row] of set.entries()){
+            status.textContent='Collecting attachment '+(files.length+1)+' of '+(fresh.docs.length+fresh.photos.length);
+            const blob=isPhoto?await load(i):await reportFile(fresh,row,false,owner);
+            bytes+=blob.size;
+            if(bytes>300*1024*1024)throw Error('Archive exceeds the 300 MB browser limit. Download the PDF and original files separately.');
+            const base=isPhoto?row.file_path.split('/').pop().replace(/^[a-f0-9-]{36}-/i,''):row.file_name;
+            files.push([(isPhoto?'Photos/':'Documents/')+String(i+1).padStart(3,'0')+'-'+reportSafe(base),blob]);
+          }
+        }
+        const {job,crew,tasks,comments,photos,docs,generated}=fresh;
+        files.push(['Job-records.json',new Blob([JSON.stringify({generated,job,crew,tasks,comments,photos,docs},null,2)])]);
+      }
+      const output=await reportPDF(fresh,type,load,status);
+      reportGuard(owner);
+      if(!p.isConnected)return;
+      files.push([file+'.pdf',output.blob]);
+      const blob=archive?await reportZIP(files,status):output.blob;
+      reportGuard(owner);
+      if(!p.isConnected)return;
+      reportDownload(blob,archive?'CE-'+reportSafe(fresh.job.job_number)+'-archive.zip':file+'.pdf');
+      status.textContent='Download requested.'+(output.skipped?' '+output.skipped+' photo previews unavailable. '+(archive?'Originals included.':'Use the ZIP for originals.'):'');
+    }catch(e){status.textContent='Export stopped. '+(e.message||String(e));}
+    finally{pdf.disabled=zip.disabled=false;}
+  }
+  for(const [kind,text] of lines){
+    if(kind==='photo'){
+      const b=button(p,'View photo '+(text+1),async()=>{reportGuard(owner);await openFile('job-photos',d.photos[text].file_path)});
+      b.className='secondary';continue;
+    }
+    const e=el(kind==='title'?'h3':kind==='label'?'strong':'p',text,p);
+    e.style.overflowWrap='anywhere';
+    if(kind==='title')e.style.cssText='background:#edf4ff;color:#174d91;padding:10px;border-radius:8px;margin:18px 0 10px;overflow-wrap:anywhere';
+    if(kind==='label')e.style.display='block';
+  }
+}
+async function reportZIP(files,status){
+  // Uncompressed ZIP32, UTF-8 names. Attachments are already compressed.
+  if(files.length>=65535)throw Error('Too many files for one archive.');
+  const table=Uint32Array.from({length:256},(_,n)=>{
+    for(let i=0;i<8;i++)n=(n>>>1)^((n&1)?0xedb88320:0);
+    return n>>>0;
+  });
+  const parts=[],central=[],now=new Date();
+  const time=(now.getHours()<<11)|(now.getMinutes()<<5)|(now.getSeconds()>>1);
+  const date=((now.getFullYear()-1980)<<9)|((now.getMonth()+1)<<5)|now.getDate();
+  let offset=0,centralSize=0;
+  for(const [index,[path,file]] of files.entries()){
+    status.textContent='Packing file '+(index+1)+' of '+files.length;
+    const name=new TextEncoder().encode(path);
+    let crc=0xffffffff;
+    for(let n=0;n<file.size;n+=1048576){
+      const bytes=new Uint8Array(await file.slice(n,n+1048576).arrayBuffer());
+      for(let i=0;i<bytes.length;i++)crc=(crc>>>8)^table[(crc^bytes[i])&255];
+    }
+    crc=(crc^0xffffffff)>>>0;
+    function header(dir){
+      const b=new Uint8Array((dir?46:30)+name.length),v=new DataView(b.buffer);
+      let pos=0;
+      function w(n){v.setUint16(pos,n,true);pos+=2}
+      function l(n){v.setUint32(pos,n,true);pos+=4}
+      l(dir?0x02014b50:0x04034b50);
+      if(dir)w(20);
+      w(20);w(2048);w(0);w(time);w(date);l(crc);l(file.size);l(file.size);w(name.length);w(0);
+      if(dir){w(0);w(0);w(0);l(0);l(offset)}
+      b.set(name,pos);return b;
+    }
+    const local=header(false),entry=header(true);
+    parts.push(local,file);central.push(entry);centralSize+=entry.length;offset+=local.length+file.size;
+    if(offset+centralSize>=0xffffffff)throw Error('Archive too large.');
+  }
+  const end=new DataView(new ArrayBuffer(22));
+  end.setUint32(0,0x06054b50,true);
+  end.setUint16(8,files.length,true);end.setUint16(10,files.length,true);
+  end.setUint32(12,centralSize,true);end.setUint32(16,offset,true);
+  return new Blob([...parts,...central,end.buffer],{type:'application/zip'});
+}
+function reportPages(images){
+  // Letter pages containing browser-rendered JPEGs, with byte-accurate PDF offsets.
+  const parts=[],offsets=[0];let size=0;
+  function add(x){const b=typeof x==='string'?new Blob([x]):x;parts.push(b);size+=b.size}
+  function obj(id,body){offsets[id]=size;add(id+' 0 obj\n'+body+'\nendobj\n')}
+  add('%PDF-1.4\n%CEFO\n');
+  obj(1,'<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2,'<< /Type /Pages /Count '+images.length+' /Kids ['+images.map((_,i)=>(3+i*3)+' 0 R').join(' ')+'] >>');
+  images.forEach((img,i)=>{
+    const id=3+i*3;
+    obj(id,'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Img '+(id+2)+' 0 R >> >> /Contents '+(id+1)+' 0 R >>');
+    const cmd='q 612 0 0 792 0 0 cm /Img Do Q\n';
+    obj(id+1,'<< /Length '+cmd.length+' >>\nstream\n'+cmd+'endstream');
+    offsets[id+2]=size;
+    add((id+2)+' 0 obj\n<< /Type /XObject /Subtype /Image /Width 1224 /Height 1584 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+img.size+' >>\nstream\n');
+    add(img);add('\nendstream\nendobj\n');
+  });
+  const xref=size;
+  add('xref\n0 '+offsets.length+'\n0000000000 65535 f \n');
+  for(const n of offsets.slice(1))add(String(n).padStart(10,'0')+' 00000 n \n');
+  add('trailer\n<< /Root 1 0 R /Size '+offsets.length+' >>\nstartxref\n'+xref+'\n%%EOF\n');
+  return new Blob(parts,{type:'application/pdf'});
+}
+async function reportPDF(d,mode,load,status){
+  const canvas=document.createElement('canvas');
+  canvas.width=1224;canvas.height=1584;
+  const ctx=canvas.getContext('2d');
+  if(!ctx)throw Error('PDF rendering unavailable on this device.');
+  ctx.scale(2,2);
+  const pages=[],blue='#1459b6',ink='#173350';
+  let y=0,skipped=0;
+  function draw(str,x,top,font,color,max=528){
+    ctx.fillStyle=color;ctx.font=font;ctx.fillText(str,x,top,max);
+  }
+  function startPage(){
+    ctx.fillStyle='#fff';ctx.fillRect(0,0,612,792);
+    ctx.fillStyle=ink;ctx.fillRect(0,0,612,73);
+    draw('C&E   /   FIELDOPS',42,28,'bold 11px Arial','#99cdfc');
+    draw(reportTitle(mode,d.job),42,55,'bold 20px Arial','#fff',360);
+    draw('#'+d.job.job_number,427,51,'bold 13px Arial','#fff',142);
+    ctx.fillStyle=blue;ctx.fillRect(42,750,528,1);
+    draw('INTERNAL    /    '+reportDate(d.generated),42,768,'10px Arial',ink,440);
+    draw('Page '+(pages.length+1),510,768,'bold 10px Arial',ink);
+    y=92;
+  }
+  async function finish(){
+    status.textContent='Rendering PDF page '+(pages.length+1);
+    const jpg=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.91));
+    if(!jpg||jpg.type!=='image/jpeg')throw Error('Cannot generate PDF on this browser.');
+    pages.push(jpg);
+  }
+  async function space(n){if(y+n>734){await finish();startPage()}}
+  startPage();
+  for(let [kind,value] of reportLines(d,mode)){
+    if(kind==='photo'){
+      const file=await load(value);
+      const url=URL.createObjectURL(file),image=new Image();
+      try{
+        image.src=url;
+        try{await image.decode()}catch{skipped++;await space(24);draw('Photo '+(value+1)+' - preview unavailable. Original included in ZIP.',42,y+12,'italic 10px Arial',ink);y+=24;continue}
+        const scale=Math.min(528/image.naturalWidth,278/image.naturalHeight);
+        const w=image.naturalWidth*scale,h=image.naturalHeight*scale;
+        await space(h+31);
+        draw('PHOTO '+(value+1),42,y+10,'bold 9px Arial',blue);
+        ctx.drawImage(image,42,y+17,w,h);y+=h+31;
+      }finally{URL.revokeObjectURL(url);image.removeAttribute('src')}
+      continue;
+    }
+    const title=kind==='title',bold=kind==='label';
+    const font=title?'bold 14px Arial':bold?'bold 11px Arial':'11px Arial';
+    await space(title?60:bold?39:17);
+    if(title)y+=5;
+    ctx.font=font;
+    for(const para of String(value).split(/\r?\n/)){
+      let buf='';
+      const flush=async()=>{
+        await space(title?28:16);
+        if(title){ctx.fillStyle='#eaf2fd';ctx.fillRect(42,y,528,24)}
+        draw(buf,title?50:42,y+(title?17:12),font,title||bold?blue:ink,title?510:528);
+        y+=title?25:16;buf='';ctx.font=font;
+      };
+      for(const word of para.split(/\s+/)){
+        if(buf&&ctx.measureText(buf+' '+word).width>507)await flush();
+        if(buf)buf+=' ';
+        for(const char of word){
+          if(buf.length>60&&ctx.measureText(buf+char).width>507)await flush();
+          buf+=char;
+        }
+      }
+      await flush();
+    }
+    y+=title?6:4;
+  }
+  await finish();canvas.width=0;
+  return {blob:reportPages(pages),skipped};
 }
